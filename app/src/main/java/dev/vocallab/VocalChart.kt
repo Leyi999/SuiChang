@@ -1,8 +1,6 @@
 package dev.vocallab
 
-import android.content.Context
 import android.graphics.*
-import android.view.View
 import kotlin.math.*
 
 internal const val MIDNIGHT = 0xFF0B131D.toInt()
@@ -14,18 +12,8 @@ internal const val MUTED = 0xFFA6B9CB.toInt()
 internal const val WARM = 0xFFFFB782.toInt()
 internal const val CORAL = 0xFFFF817F.toInt()
 
-internal class Monitor(context: Context) : View(context) {
-    private val chart = VocalChart()
-    fun reset() { chart.reset(); invalidate() }
-    fun add(frame: VoiceAnalysis.Frame) { chart.add(frame); invalidate() }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        chart.draw(canvas, width.toFloat(), height.toFloat(), resources.displayMetrics.density)
-    }
-}
-
-/** Draws both on the live view and the off-screen export canvas. No View or Activity dependency. */
+/** Draws the off-screen video chart without an Activity or View. */
 internal class VocalChart {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val labels = arrayOf("0", "2", "4", "6", "8 kHz")

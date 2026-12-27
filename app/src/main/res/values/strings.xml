@@ -1,12 +1,5 @@
 <resources>
-    <string name="choice">%1$s ▾</string>
     <string name="elapsed_empty">00:00</string>
-    <string name="frequency_empty">— Hz</string>
-    <string name="meter">峰值  %1$s     RMS  %2$s  dBFS</string>
-    <string name="frequency">%1$s Hz</string>
-    <string name="cents">%1$s 音分</string>
-    <string name="previous">上次录音 · %1$s</string>
-    <string name="format_empty">单轨录音  ·  A4 = 440 Hz</string>
     <string name="cancel_render">取消 · %1$s</string>
     <string name="render_progress">取消 · %1$s  %2$d%%</string>
 </resources>

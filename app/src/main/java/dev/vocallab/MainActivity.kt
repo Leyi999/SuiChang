@@ -24,52 +24,63 @@ import kotlin.math.roundToInt
 
 @Suppress("DEPRECATION")
 class MainActivity : Activity() {
+    companion object {
+        // Activity recreation is allowed to keep the draft, process restart is not.
+        private var started = false
+    }
+
     private val audio by lazy { getSystemService(AudioManager::class.java)!! }
     private val takes by lazy { File(filesDir, "takes") }
     private val main = Handler(Looper.getMainLooper())
     private var candidates = emptyList<AudioDeviceInfo>()
     private var preferred: AudioDeviceInfo? = null
     private var session: TakeSession? = null
+    private val scratch by lazy { PracticeBuffer(cacheDir,takes) }
+    private var pending: File? = null
+    private var temporaryMix: MixSettings? = null
+    private enum class EndAction { REVIEW, SAVE, RESTART }
+    private var stopping: EndAction? = null
+    private lateinit var resetKey: Key
+    private lateinit var saveKey: Key
     private var source = Source.MIC
     private var local: File? = null
-    private var cursor: VocalCursor? = null
+    private val capture by lazy {
+        PlaybackCapture(this) { if (!isDestroyed && ::sharing.isInitialized) showSharing() }
+    }
+    private var cursor: ReviewTrack? = null
+    private var resumeAt = 0L
+    private var prepared = false
+    private var scrubbing = false
+    private var route: Route? = null
+    private var liveIssue = ""
+    private var statusMessage = ""
+    private lateinit var sharing: TextView
+    private lateinit var settings: Key
+    private lateinit var statusLine: TextView
+    private lateinit var trackInfo: LinearLayout
+    private lateinit var duration: TextView
+    private lateinit var timeline: TakeWave
+    private lateinit var monitor: PitchDesk
+    private lateinit var record: Key
+    private lateinit var play: Key
+    private lateinit var sourceButton: Key
+    private lateinit var history: Key
+    private lateinit var output: Key
+    private lateinit var mix: Key
     private var reviewFile: File? = null
     private var busy = false
     private var pendingConsent = false
     private var onResumeAction: (() -> Unit)? = null
     private var importFor: String? = null
     private val prefs by lazy { getSharedPreferences("practice", MODE_PRIVATE) }
-    private lateinit var sourceButton: TextView
-    private lateinit var songStatus: TextView
-    private lateinit var mix: TextView
-    private lateinit var scroller: ScrollView
     private var rendering: Thread? = null
     private var player: MediaPlayer? = null
     private var current: File? = null
     private var exportName: String? = null
     private var visible = false
     private var selecting: AlertDialog? = null
-    private var lastText = -200L
     private lateinit var state: TextView
-    private lateinit var choice: TextView
-    private lateinit var actual: TextView
-    private lateinit var routeMessage: TextView
-    private lateinit var sampleFormat: TextView
-    private lateinit var note: TextView
-    private lateinit var hz: TextView
-    private lateinit var tuning: TextView
-    private lateinit var meter: TextView
-    private lateinit var warning: TextView
     private lateinit var elapsed: TextView
-    private lateinit var record: TextView
-    private lateinit var monitor: Monitor
-    private lateinit var monitorTitle: TextView
-    private lateinit var play: TextView
-    private lateinit var output: TextView
-    private lateinit var history: TextView
-    private lateinit var details: TextView
-    private lateinit var selected: TextView
-    private lateinit var progression: SeekBar
     private val deviceEvents = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = refreshInputs()
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refreshInputs()
@@ -100,15 +111,6 @@ class MainActivity : Activity() {
         item(it,top)
     }
 
-    private fun LinearLayout.column(card: Boolean = false, gap: Int = 0) = LinearLayout(this@MainActivity).also {
-        it.orientation = LinearLayout.VERTICAL
-        if (card) {
-            it.background = box(PANEL,20)
-            it.setPadding(dp(16),dp(14),dp(16),dp(14))
-            item(it,12)
-        } else item(it,width=0,weight=1f,gap=gap)
-    }
-
     private fun LinearLayout.label(value: String, sp: Float = 14f, color: Int = INK,
             bold: Boolean = false, top: Int = 0, weight: Float = 0f, gap: Int = 0) =
         TextView(this@MainActivity).also {
@@ -133,136 +135,225 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun LinearLayout.key(symbol:Symbol, title:String, caption:Boolean, action:()->Unit):Key {
+        val key=Key(this@MainActivity,symbol,caption).apply {
+            contentDescription=title
+            if(caption) text=title
+            setOnClickListener { action() }
+        }
+        if(caption) item(key,width=0,height=MATCH_PARENT,weight=1f)
+        else item(key,width=dp(45),height=MATCH_PARENT)
+        return key
+    }
+
     private fun drawUi() {
-        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
-        val root = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(MIDNIGHT)
+        if (Build.VERSION.SDK_INT>=30) window.setDecorFitsSystemWindows(false)
+        val root=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setBackgroundColor(DESK)
         }
-        if (Build.VERSION.SDK_INT >= 30) {
-            root.setOnApplyWindowInsetsListener { v, insets ->
-                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                v.setPadding(safe.left,safe.top,safe.right,safe.bottom)
-                insets
-            }
+        if (Build.VERSION.SDK_INT>=30) root.setOnApplyWindowInsetsListener { v,insets ->
+            val safe=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            v.setPadding(safe.left,safe.top,safe.right,safe.bottom)
+            insets
         }
-        scroller = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
-        root.item(scroller,height=0,weight=1f)
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16),dp(14),dp(16),dp(12))
-        }
-        scroller.addView(content, FrameLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT,Gravity.CENTER_HORIZONTAL))
-        with(content) {
-            row().apply {
-                label("随唱",25f,INK,true)
-                label("  /  练习室",14f,MUTED,weight=1f)
-                state = label("准备就绪",13f,MINT,true)
-            }
-            column(true).apply {
-                row().apply {
-                    label("伴奏来源",13f,MUTED,weight=1f)
-                    sourceButton = action("仅录人声 ▾",1.65f) { chooseSource() }
-                }
-                songStatus = label("选播放器或本地伴奏，即可分轨练习",12f,MUTED,top=6)
-                row(12).apply {
-                    column().apply {
-                        label("请求输入",12f,MUTED)
-                        choice = action("系统默认 ▾",top=6) { chooseInput() }
-                        choice.setAutoSizeTextTypeUniformWithConfiguration(12,15,1,android.util.TypedValue.COMPLEX_UNIT_SP)
-                        choice.maxLines = 1
-                    }
-                    column(gap=12).apply {
-                        label("实际输入",12f,MUTED)
-                        actual = label("录音后显示",15f,MINT,true,top=6)
-                        actual.minHeight = dp(48)
-                        actual.gravity = Gravity.CENTER_VERTICAL
-                    }
-                }
-                routeMessage = label("可选择麦克风，录音时会核对实际输入",12f,MUTED,top=9)
-            }
-            column(true).apply {
-                row().apply {
-                    monitorTitle = label("实时音高",14f,INK,true,weight=1f)
-                    elapsed = label("00:00",15f,MUTED)
-                    elapsed.typeface = Typeface.MONOSPACE
-                }
-                row(5).apply {
-                    note = label("—",40f,MINT,true,weight=1f)
-                    column(gap=6).apply {
-                        hz = label(getString(R.string.frequency_empty),17f,INK,true)
-                        tuning = label("— 音分",13f,MUTED,top=2)
-                        hz.gravity = Gravity.END
-                        tuning.gravity = Gravity.END
-                    }
-                }
-                monitor = Monitor(this@MainActivity)
-                item(monitor,6,height=dp(269))
-                meter = label(getString(R.string.meter,"—","—"),12f,MUTED,top=7)
-                warning = label("连续接近满幅，请离麦克风远一点",13f,CORAL,true,top=5)
-                warning.visibility = View.GONE
-                sampleFormat = label(getString(R.string.format_empty),12f,MUTED,top=6)
-            }
-            column(true).apply {
-                row().apply {
-                    label("练习录音",16f,INK,true,weight=1f)
-                    history = action("全部录音") { showTakes() }
-                }
-                selected = label("停止后自动保存原始人声",13f,MUTED,top=6)
-                progression = SeekBar(this@MainActivity).apply {
-                    max = 1000
-                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) {
-                            if (user) player?.let { it.seekTo((it.duration.toLong()*value/1000).toInt()) }
-                        }
-                        override fun onStartTrackingTouch(bar: SeekBar) { resetChart(); cursor?.seek() }
-                        override fun onStopTrackingTouch(bar: SeekBar) { resetChart(); cursor?.seek() }
-                    })
-                }
-                item(progression,top=4,height=dp(40))
-                progression.visibility = View.GONE
-                row(10).apply {
-                    play = action("回听",1f) { playOrStop() }
-                    mix = action("混音",1f,8) { showMix() }
-                    details = action("详情",1f,8) { showDetails() }
-                    output = action("导出",1f,8) { chooseExport() }
+        val head=root.row().apply {
+            setPadding(dp(9),0,dp(5),0)
+            item(Key(this@MainActivity,Symbol.LOGO),width=dp(32),height=dp(40))
+            label("随唱",21f,INK,true,gap=3)
+            state=label("",12f,SUBTLE,weight=1f,gap=12)
+            state.isSingleLine=true
+            state.ellipsize=android.text.TextUtils.TruncateAt.END
+            sharing=label("结束共享",12f,SUN,true,gap=2)
+            sharing.apply {
+                minHeight=dp(40)
+                setPadding(dp(6),0,dp(6),0)
+                gravity=Gravity.CENTER
+                visibility=View.GONE
+                setOnClickListener {
+                    if (session!=null) stopTake()
+                    capture.end()
+                    toast("共享已结束")
                 }
             }
-            label("音高与频谱只分析麦克风轨。录音时请保持随唱在前台。",12f,MUTED,top=12)
+            history=key(Symbol.LIBRARY,"录音库",false) { showTakes() }
+            settings=key(Symbol.SETTINGS,"练习设置",false) { showSettings() }
         }
-        val bottomBar = root.column(true).apply {
-            background = box(MIDNIGHT,0)
-            setPadding(dp(16),dp(6),dp(16),dp(10))
-            (layoutParams as LinearLayout.LayoutParams).topMargin = 0
+        monitor=PitchDesk(this).apply { seek=::seekTo }
+        root.item(monitor,height=0,weight=1f)
+        root.item(View(this).apply { setBackgroundColor(SURFACE) },height=1)
+        trackInfo=root.row().apply {
+            setPadding(dp(16),0,dp(16),0)
+            elapsed=label("00:00",12f,INK)
+            elapsed.typeface=Typeface.MONOSPACE
+            timeline=TakeWave(this@MainActivity).apply { seek=::seekTo }
+            item(timeline,width=0,weight=1f,height=MATCH_PARENT,gap=10)
+            duration=label("00:00",12f,SUBTLE,gap=10)
+            duration.typeface=Typeface.MONOSPACE
+            mix=key(Symbol.MIX,"混音",false) { showMix() }
+            output=key(Symbol.SHARE,"导出",false) { chooseExport() }
         }
-        record = bottomBar.action("开始录音") {
-            if (busy) rendering?.interrupt() else if (session != null) stopTake() else requestTake()
+        statusLine=root.label("",13f,SUBTLE).apply {
+            gravity=Gravity.CENTER
+            setPadding(dp(10),0,dp(10),0)
+            maxLines=2
+            ellipsize=android.text.TextUtils.TruncateAt.END
         }
-        record.minHeight = dp(54)
-        record.textSize = 17f
-        record.fill(MINT,MIDNIGHT)
-        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            val w = minOf(v.width - v.paddingLeft - v.paddingRight,dp(610))
-            if (w > 0 && w != content.layoutParams.width) {
-                content.layoutParams = content.layoutParams.apply { width = w }
-                bottomBar.layoutParams = bottomBar.layoutParams.apply { width = w }
+        val controls=root.row().apply {
+            setPadding(dp(5),0,dp(5),dp(3))
+            sourceButton=key(Symbol.SOURCE,"伴奏",true) { chooseSource() }
+            play=key(Symbol.PLAY,"回听",true) { playOrStop() }
+            record=Key(this@MainActivity,Symbol.RECORD).apply {
+                contentDescription="开始录音"
+                setOnClickListener { when {
+                    busy -> rendering?.interrupt()
+                    session != null -> stopTake()
+                    else -> requestTake()
+                } }
             }
+            item(record,width=0,height=MATCH_PARENT,weight=1.2f)
+            resetKey=key(Symbol.RESET,"重置",true) { resetTake() }
+            saveKey=key(Symbol.SAVE,"保存",true) {
+                if(session!=null) stopTake(EndAction.SAVE) else savePending()
+            }
+        }
+        fun View.fixed(h:Int) {
+            if (layoutParams.height != dp(h)) layoutParams=layoutParams.apply {height=dp(h)}
+        }
+        fun size(compact:Boolean) {
+            head.fixed(if(compact) 36 else 47)
+            trackInfo.fixed(if(compact) 30 else 42)
+            statusLine.fixed(if(compact) 30 else 42)
+            controls.fixed(if(compact) 57 else 78)
+        }
+        size(false)
+        root.addOnLayoutChangeListener { v,_,_,_,_,_,_,_,_->
+            size((v.height-v.paddingBottom-v.paddingTop) < dp(570))
         }
         setContentView(root)
+    }
+
+    private fun showSharing() {
+        sharing.visibility=if(capture.active) View.VISIBLE else View.GONE
+        if(session==null && !busy) {
+            state.text=summary()
+            state.setTextColor(if(capture.active || scratch.contains(current)) SUN else SUBTLE)
+        }
+    }
+
+    private fun summary(): String = when {
+        player!=null -> if (prepared && player?.isPlaying==true) "回听中" else "已暂停"
+        scratch.contains(current) -> if(current!!.hasMusic()) "未保存 · 双轨" else "未保存 · 人声"
+        capture.active && current==null -> "共享中"
+        current==null -> "准备练习"
+        else -> {
+            val date=takeDate(current!!)
+            date.substringBeforeLast(":")+"  "+if(current!!.hasMusic())"双轨" else "人声"
+        }
+    }
+
+    private fun showSettings() {
+        val items=mutableListOf(
+            "麦克风     ${preferred.label()}",
+            "伴奏来源     ${source.title}",
+            "曲线操作与共享说明"
+        )
+        if(current!=null) items.add(if(scratch.contains(current)) "本段详情" else "当前录音详情与删除")
+        val builder=AlertDialog.Builder(this).setTitle("练习设置")
+        val options=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(18),dp(13),dp(18),dp(4))
+        }
+        val dialog=builder.setView(ScrollView(this).apply { addView(options) })
+            .setNegativeButton("关闭",null).create()
+        with(options) {
+            for((index,item) in items.withIndex()) {
+                action(item,top=7) {
+                    dialog.dismiss()
+                    when(index) {
+                        0 -> chooseInput()
+                        1 -> chooseSource()
+                        2 -> showGuide()
+                        3 -> showDetails()
+                    }
+                }.apply {
+                    if(session!=null && index!=2) { isEnabled=false; alpha=.55f }
+                }
+            }
+            route?.let {
+                label("实际输入  ${it.actual}\n${it.format}\n${it.warning.ifBlank { it.details }}",13f,MUTED,top=13)
+            }
+            if(capture.active) label("本次系统音频共享有效。停止录音即释放两路录音器，五分钟未继续录音会结束共享。",13f,SUN,top=12)
+        }
+        dialog.show()
+    }
+
+    private fun showGuide() {
+        AlertDialog.Builder(this).setTitle("练唱与回听")
+            .setMessage("点麦克风开始，停止后可以回听。点保存才会放入录音库。录音时点重置会从零继续，停止后重置会清空本段。下一段录完或退出练习会丢弃未保存的片段。\n\n每格一个半音。上下拖动查看音区，左右拖动回听进度。双指上下捏合调整音域，左右捏合调整时间跨度。双击图表复位。\n\n拖动两图分界的短横线调整比例。频峰图标出基频 H1 和泛音 H2–H8，声谱图显示它们随时间的变化。\n\n系统伴奏会录入允许共享的媒体声音，可能包含其他播放器。随唱不读取屏幕画面。每段结束即停止录音，留在本页可以继续录下一段。结束共享、切到后台、系统撤销或空闲五分钟后需重新授权。\n\n仅录人声和本地伴奏都不需要系统共享。")
+            .setPositiveButton("知道了",null).show()
+    }
+
+    private fun preview(ms:Long = -1) {
+        cursor?.close()
+        cursor=null
+        resumeAt=0L
+        monitor.reset()
+        timeline.samples=FloatArray(0)
+        timeline.duration=0
+        timeline.cursor=0
+        timeline.invalidate()
+        elapsed.setText(R.string.elapsed_empty)
+        duration.setText(R.string.elapsed_empty)
+        val file=current ?: return
+        cursor=ReviewTrack(file) { window ->
+            if (session==null && !isDestroyed && file==current) {
+                monitor.display(window)
+                timeline.samples=window.waveform
+                timeline.duration=window.duration
+                timeline.cursor=window.cursorMs
+                timeline.invalidate()
+                elapsed.text=clock(window.cursorMs)
+                duration.text=clock(window.duration)
+            }
+        }.also { it.seek(ms) }
+    }
+
+    private val flushSeek=Runnable {
+        if (prepared) player?.seekTo(resumeAt,MediaPlayer.SEEK_CLOSEST)
+        scrubbing=false
+    }
+
+    private fun seekTo(position:Long) {
+        if (busy || session!=null || current==null || timeline.duration<=0L) return
+        resumeAt=position.coerceIn(0L,timeline.duration)
+        cursor?.seek(resumeAt)
+        timeline.cursor=resumeAt
+        timeline.invalidate()
+        if(prepared) {
+            scrubbing=true
+            main.removeCallbacks(flushSeek)
+            main.postDelayed(flushSeek,55)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         drawUi()
-        current = savedInstanceState?.getString("take")?.let { File(takes,it) }?.takeIf { it.isFile }
-            ?: recordings().firstOrNull()
+        if (!started || savedInstanceState==null) scratch.discardStale()
+        started=true
+        pending=savedInstanceState?.getString("pending")?.let { File(scratch.dir,it) }?.takeIf { it.isFile }
+        if (pending!=null) temporaryMix=savedInstanceState?.getIntArray("mix")?.let { MixSettings(it[0],it[1],it[2]) }
+        current=savedInstanceState?.getString("take")?.let(::findTake)?.takeIf { it.isFile } ?: pending
         exportName = savedInstanceState?.getString("export")
         importFor = savedInstanceState?.getString("importFor")
         local = File(filesDir,"backing/current.wav").takeIf { it.isFile }
-        source = Source.entries.find { it.name == prefs.getString("source","") } ?: Source.MIC
+        val systemDefault=if(Build.VERSION.SDK_INT>=29) Source.SYSTEM else Source.MIC
+        val rememberedMode=prefs.getString("source","")
+        source=Source.entries.find { it.name==rememberedMode } ?: systemDefault
+        if (source.requiresCapture && Build.VERSION.SDK_INT<29) source=Source.MIC
         if (source == Source.LOCAL && local == null) source = Source.MIC
-        if (source == Source.CONTROL) source = Source.MIC
+        if (source == Source.CONTROL) source = systemDefault
         updateSource()
         pendingConsent = savedInstanceState?.getBoolean("consent") ?: false
         val id = savedInstanceState?.getInt("preferred")
@@ -273,11 +364,14 @@ class MainActivity : Activity() {
         }
         refreshInputs()
         syncButtons()
+        preview()
     }
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         state.putString("take",current?.name)
+        state.putString("pending",pending?.name)
+        temporaryMix?.let { state.putIntArray("mix",intArrayOf(it.vocal,it.music,it.delayMs)) }
         state.putString("export",exportName)
         state.putString("importFor",importFor)
         state.putBoolean("consent",pendingConsent)
@@ -302,7 +396,9 @@ class MainActivity : Activity() {
         visible = false
         audio.unregisterAudioDeviceCallback(deviceEvents)
         selecting?.dismiss()
+        if (stopping==EndAction.RESTART) stopping=EndAction.REVIEW
         stopTake()
+        capture.end()
         stopPlayer()
         super.onStop()
     }
@@ -313,27 +409,14 @@ class MainActivity : Activity() {
         .sortedBy { if (it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC) 0 else 1 }
 
     private fun refreshInputs() {
-        val new = inputs()
+        val new=inputs()
         if (new.map { it.id } != candidates.map { it.id }) selecting?.dismiss()
-        candidates = new
-        if (session != null) return
-        val missing = preferred != null && new.none { it.id == preferred?.id }
-        if (missing) preferred = null
-        choice.text = getString(R.string.choice,preferred.label())
-        if (missing) resetRoute()
-        if (actual.text == "录音后显示") {
-            routeMessage.setTextColor(if (missing) WARM else MUTED)
-            routeMessage.text = when {
-                missing -> "所选设备已断开，下次使用系统默认"
-                new.any { it.isUsbMic() } -> "已发现 USB 输入，可切换到内置麦进行对比"
-                else -> "未发现 USB 输入 · 可在插入耳机后选择"
-            }
+        candidates=new
+        if(session!=null) return
+        if (preferred!=null && new.none { it.id==preferred?.id }) {
+            preferred=null
+            toast("所选麦克风已断开，已切换到系统默认")
         }
-    }
-
-    private fun resetRoute() {
-        actual.text = "录音后显示"
-        actual.setTextColor(MUTED)
     }
 
     private fun chooseInput() {
@@ -351,7 +434,8 @@ class MainActivity : Activity() {
                     val address = selectedMic?.takeIf { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }?.address
                     prefs.edit().putString("mic",address ?: "").apply()
                 }
-                resetRoute()
+                route=null
+                toast(preferred.label())
                 d.dismiss()
                 refreshInputs()
             }.setNegativeButton("取消",null).show()
@@ -379,140 +463,272 @@ class MainActivity : Activity() {
     }
 
     private fun beginTake(data: Intent? = null) {
-        if (session != null || !visible) return
+        if (session!=null || !visible) return
         refreshInputs()
         stopPlayer()
-        scroller.smoothScrollTo(0,0)
-        monitor.reset()
-        lastText = -200
-        elapsed.setText(R.string.elapsed_empty)
-        note.text = "—"
-        hz.text = getString(R.string.frequency_empty)
-        tuning.text = "— 音分"
-        meter.text = getString(R.string.meter,"—","—")
-        warning.visibility = View.GONE
-        actual.text = "正在检测"
-        state.text = "录音中"
-        state.setTextColor(CORAL)
-        monitorTitle.text = "实时音高"
-        routeMessage.text = "正在核对输入设备"
-        routeMessage.setTextColor(MUTED)
-        sampleFormat.text = "正在启动麦克风"
+        cursor?.close()
+        cursor=null
+        route=null
+        resumeAt=0L
+        monitor.reset(true)
+        liveIssue=""
+        statusMessage="正在启动…"
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        record.text = "停止并保存"
-        record.fill(CORAL,MIDNIGHT)
-        session = TakeSession(this, preferred,source,local,{ message ->
-            songStatus.text = message
-            songStatus.setTextColor(if (message.contains("静音") || message.contains("未")) WARM else MINT)
-        }, { route ->
-            actual.text = route.actual
-            actual.setTextColor(if (route.warning.isEmpty()) MINT else WARM)
-            routeMessage.setTextColor(if (route.warning.isEmpty()) MUTED else WARM)
-            routeMessage.text = route.warning.ifEmpty { route.details }
-            sampleFormat.text = route.format
-        },::updateFrame,::finishTake)
+        session=TakeSession(this,capture,preferred,source,local,{ message ->
+            statusMessage=message
+            updateStatus()
+        },{ input ->
+            route=input
+            updateStatus()
+        },{ frame ->
+            monitor.add(frame)
+            if (frame.timeMs/100!=(lastFrameMs/100) || lastFrameMs<0) {
+                state.text=clock(frame.timeMs)
+                liveIssue=if (frame.nearFull) "电平过高，请离麦克风远一点" else ""
+                val first=lastFrameMs<0
+                lastFrameMs=frame.timeMs
+                if (first) syncButtons()
+                updateStatus()
+            }
+        },::finishTake)
+        lastFrameMs=-1L
+        state.setText(R.string.elapsed_empty)
+        state.setTextColor(RED)
+        updateStatus()
         syncButtons()
         session?.start(data)
     }
 
-    private fun updateFrame(frame: VoiceAnalysis.Frame) {
-        monitor.add(frame)
-        if (frame.timeMs - lastText < 95) return
-        lastText = frame.timeMs
-        elapsed.text = clock(frame.timeMs)
-        meter.text = getString(R.string.meter,db(frame.peakDb),db(frame.rmsDb))
-        warning.visibility = if (frame.nearFull) View.VISIBLE else View.GONE
-        if (frame.hz > 0) {
-            note.text = VoiceAnalysis.note(VoiceAnalysis.midi(frame.hz).roundToInt())
-            hz.text = getString(R.string.frequency,decimal(frame.hz))
-            val cents = VoiceAnalysis.cents(frame.hz)
-            tuning.text = getString(R.string.cents,if (cents > 0) "+$cents" else cents.toString())
-        } else {
-            note.text = "—"
-            hz.text = getString(R.string.frequency_empty)
-            tuning.text = "— 音分"
-        }
+    private var lastFrameMs=-1L
+
+    private fun updateStatus() {
+        if (stopping!=null) return
+        val problem=liveIssue.ifEmpty { route?.warning.orEmpty() }
+        statusLine.text=problem.ifEmpty { statusMessage }
+        statusLine.setTextColor(when {
+            problem.isNotEmpty() || statusMessage.contains("静音") || statusMessage.contains("未") -> SUN
+            else -> SEA
+        })
     }
 
-    private fun stopTake() {
-        if (session == null) return
-        session?.stop()
-        record.isEnabled = false
-        record.text = "正在保存…"
-    }
-
-    private fun finishTake(file: File?, issue: String?) {
-        session = null
-        if (isDestroyed) return
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        record.isEnabled = true
-        record.text = "开始录音"
-        record.fill(MINT,MIDNIGHT)
-        state.text = if (file == null) "录音结束" else "已保存"
-        state.setTextColor(if (issue != null) WARM else MINT)
-        monitorTitle.text = if (file == null) "实时音高" else "上次录音 · 末段"
-        if (file != null) {
-            current = file
-            songStatus.text = if (file.hasMusic()) "已保存人声与伴奏 · 可独立调节音量"
-                else if (source == Source.MIC) "已保存原始人声"
-                else "已保存人声 · 无有效伴奏，请查看录音详情"
-            songStatus.setTextColor(if (source == Source.MIC || file.hasMusic()) MINT else WARM)
-            routeMessage.text = getString(R.string.previous,routeMessage.text)
-        } else {
-            resetRoute()
-            sampleFormat.text = getString(R.string.format_empty)
-        }
-        refreshInputs()
+    private fun stopTake(action:EndAction = EndAction.REVIEW) {
+        val recording=session ?: return
+        if (stopping!=null) return
+        stopping=action
         syncButtons()
-        if (issue != null) toast(issue)
+        statusLine.text=when(action) {
+            EndAction.SAVE -> "正在保存…"
+            EndAction.RESTART -> "正在重置…"
+            EndAction.REVIEW -> "正在准备回听…"
+        }
+        recording.stop()
+    }
+
+    private fun finishTake(file:File?,issue:String?) {
+        val action=stopping ?: EndAction.REVIEW
+        session=null
+        stopping=null
+        if (isDestroyed || isFinishing) {
+            if (file!=null) {
+                if (action==EndAction.SAVE) runCatching { scratch.save(file) }
+                else scratch.clear(file)
+            }
+            return
+        }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (source==Source.CONTROL) { source=Source.SYSTEM; updateSource() }
+        refreshInputs()
+        if (action==EndAction.RESTART) {
+            file?.let(scratch::clear)
+            dropPending()
+            current=null
+            monitor.reset()
+            syncButtons()
+            if (visible && (!source.requiresCapture || capture.active)) beginTake()
+            return
+        }
+        if (file!=null) acceptDraft(file, action==EndAction.SAVE)
+        else {
+            syncButtons()
+            preview()
+        }
+        if (issue!=null && visible && issue!="已取消") toast(issue)
+    }
+
+    /** Called on the UI thread after the recorder closes both tracks. */
+    internal fun acceptDraft(file: File, saveNow: Boolean) {
+        require(scratch.contains(file) && session==null)
+        dropPending()
+        pending=file
+        current=file
+        if(saveNow) savePending()
+        else {
+            syncButtons()
+            preview()
+        }
+    }
+
+    private fun findTake(name:String) = pending?.takeIf { it.name==name } ?: File(takes,name)
+
+    private fun dropPending() {
+        pending?.let(scratch::clear)
+        pending=null
+        temporaryMix=null
+    }
+
+    private fun savePending() {
+        val file=pending?.takeIf { it==current } ?: return
+        stopPlayer()
+        cursor?.close()
+        cursor=null
+        val position=resumeAt
+        runCatching { scratch.save(file) }.onSuccess { saved ->
+            current=saved
+            pending=null
+            temporaryMix?.let { setMix(saved,it) }
+            temporaryMix=null
+            toast(if (saved.hasMusic()) "人声和伴奏已保存到录音库" else "人声已保存到录音库")
+        }.onFailure {
+            toast("保存失败，可重试或导出本段")
+        }
+        syncButtons()
+        preview(if(position>0L) position else -1L)
+        resumeAt=position
+    }
+
+    private fun resetTake() {
+        if(session!=null) {
+            stopTake(EndAction.RESTART)
+            return
+        }
+        stopPlayer()
+        if (current==pending) dropPending()
+        current=null
+        route=null
+        preview()
+        syncButtons()
     }
 
     private fun toast(s: String) = Toast.makeText(this,s,Toast.LENGTH_LONG).show()
     private fun recordings() = takes.listFiles()?.filter { it.isFile && it.extension=="wav" && !it.name.endsWith(".music.wav") }
         ?.sortedByDescending { it.name }.orEmpty()
 
-    private fun title(file: File): String {
+    private fun takeDate(file: File): String {
         val n = file.nameWithoutExtension
-        val duration = runCatching {
+        return if (n.length < 15) n else
+            "${n.substring(4,6)}/${n.substring(6,8)}   ${n.substring(9,11)}:${n.substring(11,13)}:${n.substring(13,15)}"
+    }
+
+    private fun takeLength(file: File): String = runCatching {
             RandomAccessFile(file,"r").use {
                 it.seek(24)
                 val rate = Integer.reverseBytes(it.readInt())
                 clock((it.length()-44)*500/rate)
             }
         }.getOrDefault("—")
-        return if (n.length < 15) n else
-            "${n.substring(4,6)}/${n.substring(6,8)}   ${n.substring(9,11)}:${n.substring(11,13)}:${n.substring(13,15)}    ·    $duration"
-    }
+
+    private fun title(file: File) = takeDate(file)+"   ·   "+takeLength(file)
 
     private fun syncButtons() {
-        val idle = session == null && !busy && !pendingConsent
-        fun TextView.enable(flag: Boolean) {
-            isEnabled = flag
-            alpha = if (flag) 1f else .45f
+        val idle=session==null && !busy && !pendingConsent
+        fun View.enable(flag:Boolean) {
+            isEnabled=flag
+            alpha=if(flag) 1f else .42f
         }
-        choice.enable(idle)
+        settings.enable(!busy && !pendingConsent)
+        history.enable(idle)
         sourceButton.enable(idle)
-        if (session == null) record.enable(!pendingConsent)
-        for (v in listOf(play,history,details,output,mix)) v.enable(idle && current != null)
-        selected.text = current?.let { takeLabel(it) } ?: "完成后可回听、混音和导出视频"
-        play.text = if (player != null) "停止回听" else "回听"
+        record.enable(!pendingConsent && stopping==null)
+        val recording=session!=null && stopping==null && lastFrameMs>=0
+        resetKey.enable(recording || (idle && current!=null))
+        val canSave=idle && current!=null && current==pending
+        saveKey.enable(recording || canSave)
+        saveKey.lit=canSave
+        for(v in listOf(play,output,mix)) v.enable(idle && current!=null)
+        val playing=prepared && player?.isPlaying==true
+        play.symbol=if(playing) Symbol.PAUSE else Symbol.PLAY
+        play.text=when { playing -> "暂停";player!=null -> "继续"; else -> "回听" }
+        play.contentDescription=play.text
+        record.symbol=when { busy->Symbol.CANCEL;session!=null->Symbol.STOP;else->Symbol.RECORD }
+        record.contentDescription=when { busy->"取消处理";session!=null->"停止录音";else->"开始录音" }
+        val canSeek=idle && current!=null
+        trackInfo.visibility=if(canSeek) View.VISIBLE else View.GONE
+        statusLine.visibility=if(canSeek) View.GONE else View.VISIBLE
+        if (idle) {
+            if(current==null) {
+                statusLine.text="点麦克风开始，唱完再决定是否保存"
+                statusLine.setTextColor(SUBTLE)
+            }
+        } else if (pendingConsent) {
+            statusLine.text="请在系统分享面板打开音频"
+            statusLine.setTextColor(SUN)
+        }
+        showSharing()
+    }
+
+    private inner class TakeRow: LinearLayout(this@MainActivity) {
+        private val date=label("",14f,INK,weight=1f)
+        private val length=label("",13f,SUBTLE,gap=4)
+        private val track=label("",11f,SEA,true,gap=12)
+
+        init {
+            gravity=Gravity.CENTER_VERTICAL
+            minimumHeight=dp(52)
+            setPadding(dp(20),dp(7),dp(20),dp(7))
+            length.typeface=Typeface.MONOSPACE
+            track.setPadding(dp(8),dp(4),dp(8),dp(4))
+        }
+
+        fun bind(file: File) {
+            val dual=file.hasMusic()
+            date.text=takeDate(file)
+            date.setTextColor(if (file==current) SEA else INK)
+            length.text=takeLength(file)
+            track.text=if (dual) "双轨" else "人声"
+            track.setTextColor(if(dual) SEA else SUBTLE)
+            track.background=box(if(dual) 0xff1c3d3c.toInt() else SURFACE,8)
+        }
     }
 
     private fun showTakes() {
-        val files = recordings()
-        AlertDialog.Builder(this).setTitle("本机录音")
-            .setSingleChoiceItems(files.map { takeLabel(it) }.toTypedArray(),files.indexOf(current)) { dialog,index ->
+        val files=recordings()
+        val dialog=AlertDialog.Builder(this).setTitle("录音库  ·  ${files.size}")
+            .setNegativeButton("关闭",null)
+        if (files.isEmpty()) {
+            dialog.setMessage(if(pending!=null) "本段还没保存，点保存后才会出现在这里。" else "唱完点保存，就能在这里找到录音。")
+        } else {
+            dialog.setAdapter(object:BaseAdapter() {
+                override fun getCount()=files.size
+                override fun getItem(i:Int)=files[i]
+                override fun getItemId(i:Int)=i.toLong()
+                override fun getView(i:Int,recycled:View?,parent:ViewGroup): View =
+                    ((recycled as? TakeRow) ?: TakeRow()).apply { bind(files[i]) }
+            }) { _,i ->
                 stopPlayer()
-                current = files[index]
+                current=files[i]
+                preview()
                 syncButtons()
-                dialog.dismiss()
-            }.setNegativeButton("关闭",null).show()
+            }
+        }
+        if(pending!=null && current!=pending) dialog.setNeutralButton("回到未保存片段") { _,_ ->
+            stopPlayer()
+            current=pending
+            preview()
+            syncButtons()
+        } else if(current!=null) dialog.setNeutralButton("当前录音详情") { _,_ -> showDetails() }
+        dialog.show()
     }
 
     private fun showDetails() {
         val file = current ?: return
-        val info = File(takes,file.nameWithoutExtension+".txt")
+        val info = file.related("txt")
         val report = file.report()
+        if (scratch.contains(file)) {
+            AlertDialog.Builder(this).setTitle("本段详情 · 未保存").setMessage(report)
+                .setNeutralButton("导出详情") { _,_ -> export("txt") }
+                .setPositiveButton("关闭",null).show()
+            return
+        }
         AlertDialog.Builder(this).setTitle(title(file)).setMessage(report)
             .setNegativeButton("删除") { _,_ ->
                 AlertDialog.Builder(this).setTitle("删除这段录音和详情？").setMessage(title(file))
@@ -522,26 +738,13 @@ class MainActivity : Activity() {
                             info.delete()
                             listOf("music.wav","music.txt","sync","mix").forEach { file.related(it).delete() }
                             prefs.edit().remove(file.name).apply()
-                            current = recordings().firstOrNull()
+                            current = pending ?: recordings().firstOrNull()
+                            preview()
                         } else toast("未能删除录音")
                         syncButtons()
                     }.setNegativeButton("取消",null).show()
             }.setNeutralButton("导出详情") { _,_ -> export("txt") }
             .setPositiveButton("关闭",null).show()
-    }
-
-
-    private fun takeLabel(file: File) = title(file) + (if (file.hasMusic()) "   ·   双轨" else "   ·   人声")
-
-    private fun resetChart() {
-        monitor.reset()
-        lastText = -200
-        note.text = "—"
-        hz.setText(R.string.frequency_empty)
-        tuning.text = "— 音分"
-        elapsed.setText(R.string.elapsed_empty)
-        meter.text = getString(R.string.meter,"—","—")
-        warning.visibility = View.GONE
     }
 
     private fun afterResume(action: () -> Unit) {
@@ -550,41 +753,47 @@ class MainActivity : Activity() {
     }
 
     private fun updateSource() {
-        sourceButton.text = getString(R.string.choice,source.title)
-        songStatus.setTextColor(MUTED)
-        songStatus.text = when (source) {
-            Source.MIC -> "可选播放器或导入伴奏，分轨练习"
-            Source.CONTROL -> "系统音频自检 · 轻噪声 6 秒，请调低音量"
-            Source.LOCAL -> "录音时从头播放导入的本地伴奏"
-            else -> "先播放获准录制的音乐，授权时请打开系统音频"
+        if(!source.requiresCapture) capture.end()
+        sourceButton.lit=source!=Source.MIC
+        sourceButton.text=when (source) {
+            Source.SYSTEM -> "系统伴奏"
+            Source.MIC -> "仅人声"
+            Source.LOCAL -> "本地伴奏"
+            Source.CONTROL -> "自检"
         }
-        prefs.edit().putString("source", source.name).apply()
+        sourceButton.contentDescription="选择伴奏 · ${source.title}"
+        sourceButton.setTextColor(if(sourceButton.lit) SEA else SUBTLE)
+        sourceButton.invalidate()
+        prefs.edit().putString("source",source.name).apply()
     }
 
     private fun chooseSource() {
-        val options = Source.entries.filter { Build.VERSION.SDK_INT >= 29 || it.target == null }
-        val labels = options.map {
-            when (it) {
-                Source.MIC -> "仅录人声"
-                Source.LOCAL -> "导入本地伴奏…"
-                Source.CONTROL -> "采集自检  ·  6 秒轻噪声"
-                else -> it.title
-            }
-        }
-        AlertDialog.Builder(this).setTitle("选择伴奏来源")
+        val options=Source.entries.filter { Build.VERSION.SDK_INT>=29 || !it.requiresCapture }
+            .sortedBy { if(it==Source.SYSTEM) 0 else 1 }
+        val labels=options.map { when(it) {
+            Source.MIC -> "仅录人声"
+            Source.SYSTEM -> "系统伴奏  ·  跟随当前播放"
+            Source.LOCAL -> "导入本地伴奏…"
+            Source.CONTROL -> "采集自检  ·  6 秒轻噪声"
+        } }
+        AlertDialog.Builder(this).setTitle("伴奏")
             .setSingleChoiceItems(labels.toTypedArray(),options.indexOf(source)) { d,i ->
                 d.dismiss()
                 stopPlayer()
-                if (options[i] == Source.LOCAL) pickMusic(null)
-                else { source = options[i]; updateSource() }
+                if(options[i]==Source.LOCAL) pickMusic(null)
+                else {
+                    source=options[i]
+                    updateSource()
+                    if(source==Source.CONTROL) toast("自检会播放六秒轻噪声，请先调低音量")
+                }
             }.setNegativeButton("取消",null).show()
     }
 
     private fun askForTrack() {
         if (busy || session != null || pendingConsent) return
-        if (source.target == null) { beginTake(); return }
+        if (!source.requiresCapture || capture.active) { beginTake(); return }
         if (Build.VERSION.SDK_INT < 29) return toast("内部音频采集需要 Android 10 或更高版本")
-        val intent = runCatching { PlaybackCapture(this).consentIntent() }.getOrNull()
+        val intent = runCatching { capture.consentIntent() }.getOrNull()
             ?: return toast("无法启动音频授权，请选择本地伴奏或仅录人声")
         pendingConsent = true
         syncButtons()
@@ -603,7 +812,7 @@ class MainActivity : Activity() {
     }
 
     private fun importMusic(uri: Uri, forName: String?) {
-        val attached = forName?.let { File(takes,it) }
+        val attached = forName?.let(::findTake)
         background("正在导入", { update ->
             if (attached != null) {
                 check(attached.isFile && !attached.hasMusic()) { "原录音已变更" }
@@ -633,7 +842,13 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun setMix(file:File,value:MixSettings) {
+        if (scratch.contains(file)) temporaryMix=value
+        else prefs.edit().putString(file.name,listOf(value.vocal,value.music,value.delayMs).joinToString(",")).apply()
+    }
+
     private fun settings(file: File): MixSettings {
+        if (scratch.contains(file)) return temporaryMix ?: MixSettings()
         val stored = prefs.getString(file.name,null)?.split(",")?.mapNotNull { it.toIntOrNull() }
         return if (stored?.size == 3) MixSettings(stored[0],stored[1],stored[2]) else MixSettings()
     }
@@ -675,14 +890,13 @@ class MainActivity : Activity() {
             }
         } else layout.label("此录音只有人声，可添加自己有权使用的本地伴奏。",13f,WARM,top=10)
         fun save() {
-            val value = listOf(v.progress,m?.progress ?: 20,(shift?.progress ?: 500)-500)
-            prefs.edit().putString(file.name,value.joinToString(",")).apply()
+            setMix(file,MixSettings(v.progress,m?.progress ?: 20,(shift?.progress ?: 500)-500))
         }
         val dialog = AlertDialog.Builder(this).setTitle("混音 · 回听与导出")
             .setView(ScrollView(this).apply { addView(layout) })
-            .setPositiveButton("保存") { _,_ -> save() }
+            .setPositiveButton("应用") { _,_ -> save() }
             .setNegativeButton("取消",null)
-        if (hasMusic) dialog.setNeutralButton("保存并回听") { _,_ -> save(); playOrStop() }
+        if (hasMusic) dialog.setNeutralButton("应用并回听") { _,_ -> save(); playOrStop() }
         else dialog.setNeutralButton("添加伴奏") { _,_ -> save(); pickMusic(file) }
         dialog.show()
     }
@@ -724,8 +938,7 @@ class MainActivity : Activity() {
             if (resultCode == RESULT_OK && data != null) {
                 afterResume { beginTake(data) }
             } else {
-                songStatus.setTextColor(WARM)
-                songStatus.text = "已取消系统分享，可改选仅录人声或本地伴奏"
+                toast("共享已取消。点左下角可切换到仅人声或本地伴奏。")
             }
             return
         }
@@ -744,7 +957,7 @@ class MainActivity : Activity() {
     }
 
     private fun writeExport(name: String, uri: Uri) {
-        val vocal = File(takes,name.substringBefore('.')+".wav")
+        val vocal = findTake(name.substringBefore('.')+".wav")
         val kind = name.substringAfter('.')
         val choice = settings(vocal)
         background(if (kind=="mp4") "合成视频" else "正在导出",{ update ->
@@ -780,7 +993,7 @@ class MainActivity : Activity() {
         syncButtons()
         state.text = message
         state.setTextColor(MINT)
-        record.text = getString(R.string.cancel_render,message)
+        statusLine.text = getString(R.string.cancel_render,message)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         rendering = thread(name="Suichang-Render") {
             var last = -1
@@ -789,7 +1002,7 @@ class MainActivity : Activity() {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     if (last != percent) {
                         last = percent
-                        main.post { if (busy) record.text = getString(R.string.render_progress,message,percent) }
+                        main.post { if (busy) statusLine.text = getString(R.string.render_progress,message,percent) }
                     }
                 }
             }
@@ -799,7 +1012,6 @@ class MainActivity : Activity() {
                 busy = false
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 state.text = "准备就绪"
-                record.text = "开始录音"
                 syncButtons()
                 result.fold(done) {
                     val reason = if (it is InterruptedException || it is java.io.InterruptedIOException)
@@ -810,60 +1022,80 @@ class MainActivity : Activity() {
         }
     }
 
-    private val trackProgress = object : Runnable {
+
+    private val trackProgress = object: Runnable {
         override fun run() {
-            val p = player ?: return
-            val ms = p.currentPosition
-            progression.progress = (ms * 1000L / maxOf(p.duration,1)).toInt()
-            cursor?.show(ms)
-            main.postDelayed(this,40)
+            val p=player ?: return
+            if (!prepared || !p.isPlaying) return
+            if (!scrubbing) {
+                resumeAt=p.currentPosition.toLong()
+                cursor?.seek(resumeAt)
+            }
+            main.postDelayed(this,30)
         }
     }
 
     private fun playOrStop() {
-        if (player != null) { stopPlayer(); return }
-        val file = current ?: return
-        val choice = settings(file)
-        if (!file.hasMusic() && choice.vocal == 100) return startPlayer(file,file)
+        player?.let {
+            if (!prepared) return
+            if(it.isPlaying) {
+                it.pause()
+                main.removeCallbacks(trackProgress)
+            } else {
+                it.start()
+                main.post(trackProgress)
+            }
+            syncButtons()
+            return
+        }
+        val file=current ?: return
+        val choice=settings(file)
+        if(!file.hasMusic() && choice.vocal==100) return startPlayer(file)
         background("准备混音", { progress ->
-            val tmp = File.createTempFile("listen-",".wav",cacheDir)
+            val tmp=File.createTempFile("listen-",".wav",cacheDir)
             try {
                 AudioMix.render(file,tmp,choice,progress)
                 tmp
-            } catch (e: Exception) { tmp.delete(); throw e }
+            } catch(e:Exception){ tmp.delete(); throw e }
         }) { mixed ->
-            if (!visible) mixed.delete() else {
-                reviewFile = mixed
-                startPlayer(file,mixed)
+            if(!visible) mixed.delete() else {
+                reviewFile=mixed
+                startPlayer(mixed)
             }
         }
     }
 
-    private fun startPlayer(file: File, audible: File) {
-        val p = MediaPlayer()
-        player = p
+    private fun startPlayer(audible: File) {
+        val p=MediaPlayer()
+        player=p
         try {
             p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             p.setDataSource(audible.absolutePath)
-            p.setOnCompletionListener { if (it === player) stopPlayer() }
+            p.setOnCompletionListener {
+                if (it===player) {
+                    cursor?.seek(it.duration.toLong())
+                    resumeAt=0
+                    stopPlayer()
+                }
+            }
             p.setOnErrorListener { mp,_,_ ->
-                if (mp === player) { stopPlayer(); toast("无法回听此录音") }
+                if(mp===player) { stopPlayer(); toast("无法回听此录音") }
                 true
             }
             p.setOnPreparedListener {
-                if (it === player && visible && session == null) {
-                    resetChart()
-                    monitorTitle.text = "回放 · 人声音高"
-                    cursor = VocalCursor(file,::updateFrame)
+                if (it===player && visible && session==null) {
+                    prepared=true
+                    if(resumeAt>=it.duration-50) resumeAt=0
+                    if(resumeAt>0) it.seekTo(resumeAt,MediaPlayer.SEEK_CLOSEST)
                     it.start()
-                    progression.visibility = View.VISIBLE
+                    syncButtons()
                     main.post(trackProgress)
                 }
             }
             p.prepareAsync()
             syncButtons()
-        } catch (_: Exception) {
+        } catch (_:Exception) {
             stopPlayer()
             toast("无法打开录音")
         }
@@ -871,18 +1103,21 @@ class MainActivity : Activity() {
 
     private fun stopPlayer() {
         main.removeCallbacks(trackProgress)
+        main.removeCallbacks(flushSeek)
+        scrubbing=false
+        prepared=false
         player?.release()
-        player = null
-        cursor?.close()
-        cursor = null
+        player=null
         reviewFile?.delete()
-        reviewFile = null
-        progression.visibility = View.GONE
+        reviewFile=null
         syncButtons()
     }
 
     override fun onDestroy() {
+        cursor?.close()
+        capture.end()
         rendering?.interrupt()
+        if (isFinishing) dropPending()
         super.onDestroy()
     }
 }

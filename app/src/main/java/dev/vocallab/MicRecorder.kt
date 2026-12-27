@@ -111,7 +111,7 @@ internal class MicRecorder(
     private fun runTake() {
         val tmp = File(dir, "$stamp.part")
         val target = File(dir, "$stamp.wav")
-        val log = StringBuilder("随唱 0.2.0\n${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
+        val log = StringBuilder("随唱 0.3.0\n${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
         var mic: AudioRecord? = null
         var timing: TrackTiming? = null
         var issue: String? = null
@@ -206,10 +206,10 @@ internal class MicRecorder(
                 log.appendLine("检测到音高的帧  ${voiced * 100 / frames}%（可能包含串音）")
                 if (issue != null) log.appendLine("中断  $issue")
                 runCatching { File(dir, "$stamp.txt").writeText(log.toString()) }
-                    .onFailure { issue = "已保存 WAV，未能保存路由记录" }
+                    .onFailure { issue = "人声可回听，未能写入麦克风详情" }
             } else {
                 if (frames == 0L) tmp.delete()
-                if (issue == null) issue = if (frames == 0L) "录音太短，未保存" else "无法保存录音"
+                if (issue == null) issue = if (frames == 0L) "录音太短，请再试一次" else "无法写入临时录音"
             }
             main.post { onFinish(saved, issue, timing) }
         }

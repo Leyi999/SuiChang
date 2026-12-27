@@ -2,6 +2,9 @@ package dev.vocallab
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.os.ParcelFileDescriptor
+import android.view.View
+import android.view.ViewGroup
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
@@ -16,7 +19,10 @@ import kotlin.math.abs
 
 /** On-device, no permissions. Two seconds of generated calibration noise and pulses only. */
 class DeviceChecks : Instrumentation() {
+    private var testUi = false
+
     override fun onCreate(arguments: Bundle?) {
+        testUi = arguments?.getString("ui") == "true"
         super.onCreate(arguments)
         start()
     }
@@ -71,6 +77,29 @@ class DeviceChecks : Instrumentation() {
             }
         }
         report.appendLine("Stereo mix, 10 ms offset, verified both channels")
+        val library = Files.createTempDirectory(targetContext.filesDir.toPath(), "vl-store-check-").toFile()
+        try {
+            val buffer = PracticeBuffer(dir,library)
+            check(buffer.dir.mkdirs())
+            fun draft():File {
+                val file = vocal.copyTo(File(buffer.dir, "calibration.wav"))
+                music.copyTo(file.related("music.wav"))
+                vocal.related("sync").copyTo(file.related("sync"))
+                return file
+            }
+            val first = draft()
+            check(library.list()!!.isEmpty())
+            AudioMix.render(first, File(dir,"preview.wav"), MixSettings())
+            buffer.clear(first)
+            check(buffer.dir.list()!!.isEmpty() && library.list()!!.isEmpty())
+            val saved = buffer.save(draft())
+            check(buffer.dir.list()!!.isEmpty() && saved.length()==vocal.length())
+            buffer.clear(draft())
+            check(saved.isFile && saved.hasMusic() && saved.related("sync").isFile)
+            report.appendLine("Draft preview, reset, explicit two-track save and library isolation")
+        } finally {
+            check(library.deleteRecursively())
+        }
         PracticeVideo.render(vocal, mix, video) {}
         inspectVideo(video, report)
 
@@ -80,6 +109,68 @@ class DeviceChecks : Instrumentation() {
         val frames = stereoFrames(roundTrip)
         check(abs(frames - 96_000) <= 6144) { "Unexpected reimport length $frames" }
         report.appendLine("MP4 audio reimport, $frames frames")
+        if (testUi) checkTransport(vocal, report)
+    }
+
+    /** Exercise the real buttons with a synthetic draft. No recording or audio playback. */
+    private fun checkTransport(signal: File, report: StringBuilder) {
+        val library = File(targetContext.filesDir,"takes")
+        val buffer = PracticeBuffer(targetContext.cacheDir,library)
+        check(buffer.dir.list().isNullOrEmpty()) { "A pending practice exists" }
+        val before = library.list().orEmpty().toSet()
+        // The instrumented process can be backgrounded after installation.
+        // Ask the instrumentation shell to open the test target and bound the wait.
+        val monitor = addMonitor(MainActivity::class.java.name,null,false)
+        val launch = uiAutomation.executeShellCommand("am start -n dev.vocallab/.MainActivity")
+        ParcelFileDescriptor.AutoCloseInputStream(launch).bufferedReader().use { it.readText() }
+        val activity = waitForMonitorWithTimeout(monitor,10000) as? MainActivity
+            ?: error("Could not open the practice screen")
+        waitForIdleSync()
+        fun ui(block: () -> Unit) {
+            var result: Result<Unit>? = null
+            runOnMainSync { result = runCatching(block) }
+            checkNotNull(result).getOrThrow()
+            waitForIdleSync()
+        }
+        fun View.button(label:String):View? {
+            if (contentDescription==label && isClickable) return this
+            if (this is ViewGroup) for (i in 0 until childCount) {
+                getChildAt(i).button(label)?.let { return it }
+            }
+            return null
+        }
+        fun key(label:String) = checkNotNull(activity.window.decorView.button(label)) { "Missing $label" }
+        buffer.dir.mkdirs()
+        val tmp = Files.createTempFile(buffer.dir.toPath(),"20000101_000000_000-", ".wav").toFile()
+        val saved = File(library,tmp.name)
+        check(!saved.exists())
+        try {
+            signal.copyTo(tmp,overwrite=true)
+            ui {
+                activity.acceptDraft(tmp,false)
+                check(key("回听").isEnabled && key("保存").isEnabled && key("重置").isEnabled)
+                check(tmp.isFile && !saved.exists())
+            }
+            ui {
+                check(key("重置").performClick())
+                check(!tmp.exists() && !saved.exists() && !key("保存").isEnabled)
+            }
+            signal.copyTo(tmp)
+            ui {
+                activity.acceptDraft(tmp,false)
+                check(key("保存").performClick())
+                check(!key("保存").isEnabled && !tmp.exists() && saved.length()==signal.length())
+                check(library.list().orEmpty().toSet()==before+saved.name)
+                check(key("重置").performClick())
+                check(saved.isFile && !key("回听").isEnabled)
+            }
+            report.appendLine("UI: review enabled, unsaved reset, explicit save once, saved reset")
+        } finally {
+            ui { activity.finish() }
+            tmp.delete()
+            saved.delete()
+        }
+        check(library.list().orEmpty().toSet()==before)
     }
 
     private fun stereoFrames(file: File): Long {

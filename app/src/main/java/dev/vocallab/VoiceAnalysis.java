@@ -54,6 +54,11 @@ public final class VoiceAnalysis {
         return analyze(data, length, (samples + length) * 1000 / rate);
     }
 
+    /** Continue streaming analysis of a recording at an absolute file timestamp. */
+    Frame processAt(short[] data, int length, long endTimeMs) {
+        return analyze(data, length, endTimeMs);
+    }
+
     private Frame analyze(short[] data, int length, long endTimeMs) {
         if (length < 1 || length > data.length) throw new IllegalArgumentException("length");
         int max = 0;

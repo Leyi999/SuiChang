@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
@@ -25,18 +26,29 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * Captures only the selected player's permitted playback. The platform requires
- * a projection token for audio, but we never create a virtual display or read video.
- * Public entry points and callbacks run on the main thread.
+ * One visible practice session may hold a live MediaProjection across several
+ * takes. The system grant is consumed exactly once, never cached or persisted.
+ * No virtual display is created. No AudioRecord survives the end of a take.
+ * Public entry points, service events and projection callbacks run on main.
  */
-internal class PlaybackCapture(private val activity: Activity) {
+internal class PlaybackCapture(
+    private val activity: Activity,
+    private val sessionChanged: (Boolean) -> Unit = {}
+) {
     private val manager get() = checkNotNull(activity.getSystemService(MediaProjectionManager::class.java))
+    private val main = Handler(Looper.getMainLooper())
     private var current: Take? = null
+    private var service: CaptureService? = null
+    private var projection: MediaProjection? = null
+    private var callback: MediaProjection.Callback? = null
+    private val idleTimeout = Runnable { end() }
+    val active: Boolean get() = projection != null
 
     fun consentIntent(): Intent = when {
         Build.VERSION.SDK_INT >= 37 -> manager.createScreenCaptureIntent(
             MediaProjectionConfig.Builder()
                 .setAudioRequested(true)
+                .setRequesterHint("随唱练习 · 只采集允许共享的媒体声音，不采集画面")
                 .setSourceEnabled(MediaProjectionConfig.PROJECTION_SOURCE_DISPLAY, true)
                 .setInitiallySelectedSource(MediaProjectionConfig.PROJECTION_SOURCE_DISPLAY)
                 .build()
@@ -47,51 +59,101 @@ internal class PlaybackCapture(private val activity: Activity) {
     }
 
     fun start(
-        resultCode: Int, data: Intent, packageName: String, music: File,
-        onStatus: (String) -> Unit, onReady: (Boolean) -> Unit
+        data: Intent?, control: Boolean, music: File,
+        onStatus: (String) -> Unit, onInterrupted: () -> Unit, onReady: (Boolean) -> Unit
     ) {
-        if (current?.finished == false) {
+        if (current != null) {
             onStatus("已有伴奏录制任务")
             onReady(false)
             return
         }
-        val take = Take(music, onStatus, onReady)
+        main.removeCallbacks(idleTimeout)
+        val take = Take(music, control, onStatus, onInterrupted, onReady)
         current = take
-        take.begin(resultCode, data, packageName)
+        take.begin(data)
     }
 
+    /** Stop sampling along with the mic, without waiting for its WAV to flush. */
+    fun stopSampling() { current?.requestStop() }
+
     fun finish(done: (TrackTiming?) -> Unit) {
+        val take = current ?: return done(null)
+        take.stop { timing ->
+            if (current === take) {
+                current = null
+                if (active) {
+                    service?.recording(false)
+                    if (active) main.postDelayed(idleTimeout, 5 * 60_000L)
+                }
+            }
+            done(timing)
+        }
+    }
+
+    /** Explicit end, activity backgrounding, or idle timeout. Safe to call repeatedly. */
+    fun end() = revoke("共享已结束")
+
+    private fun revoke(reason: String) {
         val take = current
-        if (take == null) done(null) else take.stop(done)
+        release()
+        take?.interrupt(reason)
+    }
+
+    private fun release() {
+        main.removeCallbacks(idleTimeout)
+        val token = projection
+        val registered = callback
+        val foreground = service
+        projection = null
+        callback = null
+        service = null
+        if (token != null) {
+            if (registered != null) runCatching { token.unregisterCallback(registered) }
+            runCatching { token.stop() }
+        }
+        foreground?.release()
+        if (token != null) sessionChanged(false)
+    }
+
+    private fun register(token: MediaProjection, foreground: CaptureService) {
+        val listener = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (projection === token) revoke("系统已结束共享，已停止录音")
+            }
+        }
+        projection = token
+        callback = listener
+        foreground.onLost = {
+            if (service === foreground) revoke("共享已停止")
+        }
+        token.registerCallback(listener, main)
+        sessionChanged(true)
     }
 
     private inner class Take(
         private val file: File,
+        private val control: Boolean,
         private val status: (String) -> Unit,
+        private val interruptedByUser: () -> Unit,
         private val ready: (Boolean) -> Unit
     ) {
-        private val main = Handler(Looper.getMainLooper())
         private val waiters = mutableListOf<(TrackTiming?) -> Unit>()
         private val log = StringBuilder()
-        private var service: CaptureService? = null
-        private var projection: MediaProjection? = null
         private var notified = false
         private var result: TrackTiming? = null
-        var finished = false
-            private set
+        private var finished = false
         @Volatile private var stopping = false
         @Volatile private var interrupted: String? = null
 
-        private val callback = object : MediaProjection.Callback() {
-            override fun onStop() = interrupt("系统已结束分享，伴奏采集停止")
-        }
-
-        private fun interrupt(reason: String) {
+        fun interrupt(reason: String) {
             if (stopping || finished) return
             interrupted = reason
             stopping = true
             status(reason)
+            interruptedByUser()
         }
+
+        fun requestStop() { stopping = true }
 
         fun stop(done: (TrackTiming?) -> Unit) {
             if (finished) return done(result)
@@ -99,38 +161,37 @@ internal class PlaybackCapture(private val activity: Activity) {
             stopping = true
         }
 
-        @Suppress("DEPRECATION")
-        fun begin(code: Int, data: Intent, player: String) {
-            log.appendLine("伴奏来源  $player · Android API ${Build.VERSION.SDK_INT}")
+        fun begin(data: Intent?) {
+            val mode = if (control) "自检 · 仅随唱" else "系统伴奏 · 允许采集的媒体，排除随唱"
+            log.appendLine("伴奏来源  $mode · Android API ${Build.VERSION.SDK_INT}")
             if (Build.VERSION.SDK_INT < 29) return complete(null, "系统版本不支持内部音频采集")
-            if (code != Activity.RESULT_OK) return complete(null, "未授权内部音频采集")
             if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                 return complete(null, "缺少录音权限")
-            if (player !in setOf("com.netease.cloudmusic", "com.tencent.qqmusic", activity.packageName))
-                return complete(null, "未指定支持的播放器")
-            val info = try {
-                activity.packageManager.getPackageInfo(player, 0)
-            } catch (_: PackageManager.NameNotFoundException) {
-                return complete(null, "当前用户下未找到所选播放器")
-            } catch (_: SecurityException) {
-                return complete(null, "无法读取播放器信息")
+            val existing = projection
+            if (existing != null) {
+                log.appendLine("共享  继续本次练习")
+                return launch(existing)
             }
-            val uid = info.applicationInfo?.uid ?: return complete(null, "无法确认播放器身份")
-            log.appendLine("播放器版本  ${info.versionName} · 仅采集选定 UID")
+            if (data == null) return complete(null, "共享已结束，请重新授权")
+            log.appendLine("共享  新练习")
             CaptureService.open(activity.applicationContext) { foreground, error ->
                 if (foreground == null) return@open complete(null, error ?: "采集服务不可用")
                 service = foreground
-                foreground.onLost = { interrupt("采集服务已停止") }
                 if (stopping) return@open complete(null, "已取消采集")
                 try {
-                    val token = checkNotNull(manager.getMediaProjection(code, data))
-                    projection = token
-                    token.registerCallback(callback, main)
-                    thread(name = "Suichang-Playback") { capture(token, uid) }
+                    val token = checkNotNull(manager.getMediaProjection(Activity.RESULT_OK, data))
+                    register(token, foreground)
+                    launch(token)
                 } catch (_: RuntimeException) {
                     complete(null, "未能取得本次分享授权，请重新录制")
                 }
             }
+        }
+
+        private fun launch(token: MediaProjection) {
+            service?.recording(true)
+            if (stopping || projection !== token) return complete(null,"共享已结束")
+            thread(name = "Suichang-Playback") { capture(token) }
         }
 
         private fun complete(timing: TrackTiming?, message: String) {
@@ -138,13 +199,9 @@ internal class PlaybackCapture(private val activity: Activity) {
             finished = true
             stopping = true
             result = timing
-            projection?.let { token ->
-                runCatching { token.unregisterCallback(callback) }
-                runCatching { token.stop() }
-            }
-            projection = null
-            service?.release()
-            service = null
+            // A recorder that did not start, or ended without a user stop,
+            // must not leave a grant open. Silence alone is not a start failure.
+            if (!notified || recordingFailed) release()
             log.appendLine(message)
             val report = File(file.parentFile, file.nameWithoutExtension + ".txt")
             runCatching {
@@ -160,12 +217,14 @@ internal class PlaybackCapture(private val activity: Activity) {
             waiters.clear()
         }
 
+        private var recordingFailed = false
+
         private fun update(message: String) {
             main.post { if (!stopping) status(message) }
         }
 
         @SuppressLint("MissingPermission")
-        private fun capture(token: MediaProjection, uid: Int) {
+        private fun capture(token: MediaProjection) {
             if (Build.VERSION.SDK_INT < 29) {
                 main.post { complete(null, "系统版本不支持内部音频采集") }
                 return
@@ -178,8 +237,17 @@ internal class PlaybackCapture(private val activity: Activity) {
             var failure: String? = null
             try {
                 file.parentFile?.mkdirs()
-                val config = AudioPlaybackCaptureConfiguration.Builder(token)
-                    .addMatchingUid(uid).build()
+                val builder = AudioPlaybackCaptureConfiguration.Builder(token)
+                val self = android.os.Process.myUid()
+                val config = if (control) {
+                    builder.addMatchingUid(self).addMatchingUsage(AudioAttributes.USAGE_MEDIA).build()
+                } else {
+                    builder.excludeUid(self)
+                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                        .build()
+                }
                 val stereo = AudioFormat.CHANNEL_IN_STEREO
                 val pcm = AudioFormat.ENCODING_PCM_16BIT
                 val minimum = AudioRecord.getMinBufferSize(rate, stereo, pcm)
@@ -265,9 +333,13 @@ internal class PlaybackCapture(private val activity: Activity) {
                 val result = when {
                     timing == null -> (reason ?: "未获取伴奏") + " · 无伴奏轨"
                     reason != null -> "$reason · 已保留有效片段"
-                    else -> "已保存独立伴奏轨"
+                    else -> "已收到独立伴奏轨"
                 }
-                main.post { complete(timing, result) }
+                val unexpected = !stopping
+                main.post {
+                    recordingFailed = unexpected
+                    complete(timing, result)
+                }
             }
         }
     }

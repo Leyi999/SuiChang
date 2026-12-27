@@ -15,12 +15,11 @@ import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 
-internal enum class Source(val title: String, val target: String? = null) {
+internal enum class Source(val title: String, val requiresCapture: Boolean = false) {
     MIC("仅录人声"),
-    NETEASE("网易云音乐","com.netease.cloudmusic"),
-    QQ("QQ 音乐","com.tencent.qqmusic"),
+    SYSTEM("系统伴奏", true),
     LOCAL("本地伴奏"),
-    CONTROL("采集自检","dev.vocallab")
+    CONTROL("采集自检", true)
 }
 
 internal fun File.related(suffix: String) = File(parentFile, nameWithoutExtension + "." + suffix)
@@ -32,6 +31,7 @@ internal fun File.report(): String = listOf(related("txt"), related("music.txt")
 /** One pass from recording permission through two independent tracks being closed. */
 internal class TakeSession(
     private val host: Activity,
+    capture: PlaybackCapture,
     private val requested: AudioDeviceInfo?,
     private val source: Source,
     private val local: File?,
@@ -42,10 +42,10 @@ internal class TakeSession(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date())
-    private val dir = File(host.filesDir,"takes").apply { mkdirs() }
+    private val dir = File(host.cacheDir,"practice").apply { mkdirs() }
     private val music = File(dir,"$stamp.music.wav")
     private val control = File(host.cacheDir,"test-$stamp.wav")
-    private val projection = source.target?.let { PlaybackCapture(host) }
+    private val projection = capture.takeIf { source.requiresCapture }
     private var mic: MicRecorder? = null
     private var backing: MediaPlayer? = null
     private var playbackStart = 0L
@@ -100,9 +100,9 @@ internal class TakeSession(
             status(if (source == Source.LOCAL) "本地伴奏 · 已准备" else "只录制麦克风")
             beginMic()
         } else {
-            if (data == null) return complete(null,"本次未授权",null)
+            if (data == null && !capture.active) return complete(null,"共享已结束，请重新授权",null)
             status("正在连接系统音频…")
-            capture.start(Activity.RESULT_OK,data,checkNotNull(source.target),music,status) { ready ->
+            capture.start(data,source == Source.CONTROL,music,status,::stop) { ready ->
                 if (!stopping) {
                     if (!ready) {
                         backing?.release()
@@ -147,6 +147,7 @@ internal class TakeSession(
     fun stop() {
         if (stopping) return
         stopping = true
+        projection?.stopSampling()
         val recording = mic
         if (recording == null) complete(null,"已取消",null) else recording.requestStop()
     }
@@ -187,13 +188,16 @@ internal class TakeSession(
                             if (songTiming != null) file.related("txt").appendText(
                                 "伴奏起点相对人声  ${(songTiming.startNs-voiceTiming.startNs)/1_000_000} ms\n")
                         }
-                    }.onFailure { issue = "已保留人声，伴奏或同步信息保存失败" }
+                    }.onFailure { issue = "人声可回听，伴奏或同步信息保存失败" }
                     if (!file.hasMusic() && source != Source.MIC && issue == null)
-                        issue = "本次仅保存了人声，未取得有效伴奏。可从混音页导入本地音频。"
+                        issue = "本段只有人声，可以继续试唱或添加本地伴奏。"
                 }
                 main.post { finished(file,issue) }
             }
         }
-        if (projection == null) done(null) else projection.finish(done)
+        if (projection == null) done(null) else {
+            if (file == null || error != null) projection.end()
+            projection.finish(done)
+        }
     }
 }
