@@ -11,10 +11,12 @@ public final class VoiceAnalysis {
     private int head, filled, subtotal, count, hotRun;
     private long samples, warnUntil;
     private final int rate;
+    private final Spectrum spectrum;
 
     public VoiceAnalysis(int sampleRate) {
         if (sampleRate < 8000) throw new IllegalArgumentException("sampleRate");
         rate = sampleRate;
+        spectrum = new Spectrum(rate);
         stride = Math.max(1, rate / 16000);
         analysisRate = rate / (double) stride;
         minLag = (int) (analysisRate / 1250);
@@ -29,6 +31,8 @@ public final class VoiceAnalysis {
         public final double hz, peakDb, rmsDb;
         public final boolean nearFull;
         public final long timeMs;
+        public final float[] spectrum = new float[Spectrum.BANDS];
+        public final float[] harmonics = new float[Spectrum.HARMONICS];
         Frame(double freq, double peak, double rms, boolean hot, long time) {
             hz = freq;
             peakDb = db(peak);
@@ -38,7 +42,19 @@ public final class VoiceAnalysis {
         }
     }
 
+    /** Analyze an independent trailing block (ideally 64 ms) at a playback cursor. */
+    public Frame analyzeWindow(short[] data, int length, long endTimeMs) {
+        head = filled = subtotal = count = hotRun = 0;
+        samples = warnUntil = 0;
+        spectrum.reset();
+        return analyze(data, length, endTimeMs);
+    }
+
     public Frame process(short[] data, int length) {
+        return analyze(data, length, (samples + length) * 1000 / rate);
+    }
+
+    private Frame analyze(short[] data, int length, long endTimeMs) {
         if (length < 1 || length > data.length) throw new IllegalArgumentException("length");
         int max = 0;
         double sum = 0;
@@ -60,7 +76,9 @@ public final class VoiceAnalysis {
         }
         double rms = Math.sqrt(sum / length);
         double f = filled == size && rms >= 46 ? estimate() : 0;
-        return new Frame(f, max, rms, samples < warnUntil, samples * 1000 / rate);
+        Frame result = new Frame(f, max, rms, samples < warnUntil, endTimeMs);
+        spectrum.analyze(data, length, f, result.spectrum, result.harmonics);
+        return result;
     }
 
     private double estimate() {

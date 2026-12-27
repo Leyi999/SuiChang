@@ -8,7 +8,6 @@ import android.os.Looper
 import android.os.SystemClock
 import java.io.File
 import java.io.IOException
-import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -48,16 +47,17 @@ internal data class Route(
 internal class MicRecorder(
     private val dir: File,
     private val requested: AudioDeviceInfo?,
+    private val stamp: String,
     private val onRoute: (Route) -> Unit,
     private val onFrame: (VoiceAnalysis.Frame) -> Unit,
-    private val onFinish: (File?, String?) -> Unit
+    private val onFinish: (File?, String?, TrackTiming?) -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val changed = AtomicBoolean(true)
     private val listener = AudioRouting.OnRoutingChangedListener { changed.set(true) }
     @Volatile private var stop = false
     fun requestStop() { stop = true }
-    fun start() { thread(name = "VocalLab-Mic") { runTake() } }
+    fun start() { thread(name = "Suichang-Mic") { runTake() } }
 
     @SuppressLint("MissingPermission")
     private fun openMic(): AudioRecord {
@@ -109,11 +109,11 @@ internal class MicRecorder(
     private fun freeSpace(): Long = dir.usableSpace
 
     private fun runTake() {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date())
         val tmp = File(dir, "$stamp.part")
         val target = File(dir, "$stamp.wav")
-        val log = StringBuilder("VocalLab 0.1.2\n${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
+        val log = StringBuilder("随唱 0.2.0\n${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
         var mic: AudioRecord? = null
+        var timing: TrackTiming? = null
         var issue: String? = null
         var saved: File? = null
         var rate = 0
@@ -136,6 +136,7 @@ internal class MicRecorder(
             rate = record.sampleRate
             log.appendLine("应用录音格式  $rate Hz · 单声道 · PCM 16 位")
             val analyzer = VoiceAnalysis(rate)
+            val captureClock = CaptureClock(rate)
             val data = ShortArray(rate / 40)
             var previous: Route? = null
             var lastCheck = 0L
@@ -168,6 +169,7 @@ internal class MicRecorder(
                     pos += n
                     if (pos < data.size) continue
                     wav.append(data, pos)
+                    captureClock.sample(record, wav.dataSize()/2)
                     val frame = analyzer.process(data, pos)
                     pos = 0
                     frames++
@@ -180,6 +182,10 @@ internal class MicRecorder(
                     main.post { onFrame(frame) }
                 }
                 if (pos > 0) wav.append(data, pos)
+                if (wav.dataSize() > 0) {
+                    timing = captureClock.timing(wav.dataSize()/2)
+                    log.appendLine("人声时钟  " + captureClock.diagnosis)
+                }
             }
         } catch (_: SecurityException) {
             issue = "请检查麦克风权限和系统隐私开关"
@@ -205,7 +211,7 @@ internal class MicRecorder(
                 if (frames == 0L) tmp.delete()
                 if (issue == null) issue = if (frames == 0L) "录音太短，未保存" else "无法保存录音"
             }
-            main.post { onFinish(saved, issue) }
+            main.post { onFinish(saved, issue, timing) }
         }
     }
 }
