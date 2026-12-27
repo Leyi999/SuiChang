@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+out="${VOCALLAB_OUTPUT:-/mnt/d/Dev/Output/VocalLab}"
+apk="$out/VocalLab-0.1.2-debug.apk"
+mkdir -p "$out"
+./vl testDebugUnitTest assembleDebug
+cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+sha256sum "$apk"
+if [[ "${1:-}" == --install ]]; then
+    devices=$(./adb-win devices | tr -d '\r')
+    if [[ -n "${2:-}" ]]; then
+        serial=$2
+        if ! awk -v key="$serial" '$1==key && $2=="device" {ok=1} END {exit !ok}' <<< "$devices"; then
+            echo "目标设备没有连接或未授权" >&2; exit 1
+        fi
+    else
+        mapfile -t targets < <(awk 'NF>=2 && $1!="List" && $1!="*" {print $1}' <<< "$devices")
+        if (( ${#targets[@]} != 1 )) || ! grep -Eq '[[:space:]]device$' <<< "$devices"; then
+            echo "请连接一台已授权的手机，或用 ./deploy --install 序列号 选择设备" >&2; exit 1
+        fi
+        serial=${targets[0]}
+    fi
+    ./adb-win -s "$serial" install -r "$(wslpath -w "$apk")"
+fi

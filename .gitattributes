@@ -1,0 +1,7 @@
+* text=auto
+*.bat text eol=crlf
+*.jar binary
+gradlew text eol=lf
+vl text eol=lf
+deploy text eol=lf
+adb-win text eol=lf

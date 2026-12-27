@@ -1,0 +1,125 @@
+package dev.vocallab
+
+import android.content.Context
+import android.graphics.*
+import android.view.View
+import kotlin.math.*
+
+internal const val MIDNIGHT = 0xFF0B131D.toInt()
+internal const val PANEL = 0xFF152230.toInt()
+internal const val SURFACE = 0xFF223448.toInt()
+internal const val MINT = 0xFF5BE3BC.toInt()
+internal const val INK = 0xFFF4F7FB.toInt()
+internal const val MUTED = 0xFFA6B9CB.toInt()
+internal const val WARM = 0xFFFFB782.toInt()
+internal const val CORAL = 0xFFFF817F.toInt()
+
+internal class Monitor(context: Context) : View(context) {
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private val density = resources.displayMetrics.density
+    private val times = LongArray(260)
+    private val pitches = FloatArray(times.size)
+    private var next = 0
+    private var size = 0
+    private var center = 60
+    private var current: VoiceAnalysis.Frame? = null
+    private var latest = 0L
+    private var started = false
+    private val noteNames = Array(128) { VoiceAnalysis.note(it) }
+    private val timesLabel = arrayOf("−6 s","−4 s","−2 s","现在")
+
+    fun reset() {
+        next = 0
+        size = 0
+        latest = 0
+        center = 60
+        current = null
+        started = false
+        invalidate()
+    }
+    fun add(frame: VoiceAnalysis.Frame) {
+        current = frame
+        latest = frame.timeMs
+        val midi = if (frame.hz > 0) VoiceAnalysis.midi(frame.hz).toFloat() else 0f
+        if (midi > 0 && (!started || abs(midi-center) > 7.5f)) {
+            center = (midi/3).roundToInt()*3
+            started = true
+        }
+        times[next] = latest
+        pitches[next] = midi
+        next = (next+1) % times.size
+        size = min(times.size,size+1)
+        invalidate()
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val d = density
+        val left = 32*d
+        val right = width - 6*d
+        val top = 12*d
+        val bottom = height - 42*d
+        val step = (bottom-top)/18
+        val mid = (bottom+top)/2
+        line.textSize = 10.5f*d
+        line.strokeWidth = d
+        line.textAlign = Paint.Align.LEFT
+        for (i in -3..3) {
+            val y = mid - 3*i*step
+            line.color = if (i==0) 0xFF3E5969.toInt() else SURFACE
+            canvas.drawLine(left,y,right,y,line)
+            line.color = MUTED
+            canvas.drawText(noteNames[center+3*i],0f,y+3.6f*d,line)
+        }
+        for (i in 0..3) {
+            val x = left + i*(right-left)/3
+            line.color = SURFACE
+            canvas.drawLine(x,top,x,bottom,line)
+            line.color = MUTED
+            line.textAlign = when (i) { 0 -> Paint.Align.LEFT; 3 -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
+            canvas.drawText(timesLabel[i],x,bottom+16*d,line)
+        }
+        canvas.save()
+        canvas.clipRect(left-4*d,top-5*d,right+5*d,bottom+5*d)
+        line.color = MINT
+        line.strokeWidth = 2.5f*d
+        var prev = 0f
+        var prevX = 0f
+        var prevY = 0f
+        for (i in 0 until size) {
+            val at = (next-size+i+times.size)%times.size
+            val age = latest-times[at]
+            if (age > 6000) continue
+            val value = pitches[at]
+            if (value > 0) {
+                val x = right-(right-left)*age/6000f
+                val y = mid-(value-center)*step
+                if (prev > 0 && abs(prev-value) < 5) canvas.drawLine(prevX,prevY,x,y,line)
+                else canvas.drawPoint(x,y,line)
+                if (age == 0L) {
+                    line.color = 0x405BE3BC
+                    canvas.drawCircle(x,y,8*d,line)
+                    line.color = MINT
+                    canvas.drawCircle(x,y,4*d,line)
+                }
+                prevX = x
+                prevY = y
+            }
+            prev = value
+        }
+        canvas.restore()
+        val level = current?.rmsDb ?: -120.0
+        val peak = current?.peakDb ?: -120.0
+        val segment = width/48f
+        for (i in 0 until 48) {
+            val db = -60 + 60.0*i/48
+            line.color = when {
+                db > level && (db > peak || db + 1.25 < peak) -> SURFACE
+                db > -3 -> CORAL
+                db > -12 -> WARM
+                else -> MINT
+            }
+            canvas.drawRoundRect(segment*i,height-9*d,segment*(i+1)-1.7f*d,
+                height-1*d,d,d,line)
+        }
+    }
+}

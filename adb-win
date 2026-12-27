@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Keep both client and server on Windows. Pass regular adb arguments through unchanged.
+set -euo pipefail
+adb="${VOCALLAB_ADB:-/mnt/d/Dev/Tools/platform-tools/adb.exe}"
+if [[ ! -x "$adb" ]]; then echo "没有找到 Windows ADB。请检查 $adb" >&2; exit 1; fi
+cd "$(dirname "$adb")"
+exec "$adb" "$@"
