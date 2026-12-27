@@ -76,7 +76,7 @@ class MainActivity : Activity() {
     private var rendering: Thread? = null
     private var player: MediaPlayer? = null
     private var current: File? = null
-    private var exportName: String? = null
+    private var legacyExport: ExportKind? = null
     private var visible = false
     private var selecting: AlertDialog? = null
     private lateinit var state: TextView
@@ -290,7 +290,7 @@ class MainActivity : Activity() {
 
     private fun showGuide() {
         AlertDialog.Builder(this).setTitle("练唱与回听")
-            .setMessage("点麦克风开始，停止后可以回听。点保存才会放入录音库。录音时点重置会从零继续，停止后重置会清空本段。下一段录完或退出练习会丢弃未保存的片段。\n\n每格一个半音。上下拖动查看音区，左右拖动回听进度。双指上下捏合调整音域，左右捏合调整时间跨度。双击图表复位。\n\n拖动两图分界的短横线调整比例。频峰图标出基频 H1 和泛音 H2–H8，声谱图显示它们随时间的变化。\n\n系统伴奏会录入允许共享的媒体声音，可能包含其他播放器。随唱不读取屏幕画面。每段结束即停止录音，留在本页可以继续录下一段。结束共享、切到后台、系统撤销或空闲五分钟后需重新授权。\n\n仅录人声和本地伴奏都不需要系统共享。")
+            .setMessage("点麦克风开始，停止后可以回听。点保存才会放入录音库。录音时点重置会从零继续，停止后重置会清空本段。导出会单独保存文件并打开系统分享。下一段录完或退出练习会丢弃未保存的片段。\n\n每格一个半音。上下拖动查看音区，左右拖动回听进度。双指上下捏合调整音域，左右捏合调整时间跨度。双击图表复位。\n\n拖动两图分界的短横线调整比例。频峰图标出基频 H1 和泛音 H2–H8，声谱图显示它们随时间的变化。\n\n系统伴奏会录入允许共享的媒体声音，可能包含其他播放器。随唱不读取屏幕画面。每段结束即停止录音，留在本页可以继续录下一段。结束共享、切到后台、系统撤销或空闲五分钟后需重新授权。\n\n仅录人声和本地伴奏都不需要系统共享。")
             .setPositiveButton("知道了",null).show()
     }
 
@@ -345,7 +345,7 @@ class MainActivity : Activity() {
         pending=savedInstanceState?.getString("pending")?.let { File(scratch.dir,it) }?.takeIf { it.isFile }
         if (pending!=null) temporaryMix=savedInstanceState?.getIntArray("mix")?.let { MixSettings(it[0],it[1],it[2]) }
         current=savedInstanceState?.getString("take")?.let(::findTake)?.takeIf { it.isFile } ?: pending
-        exportName = savedInstanceState?.getString("export")
+        legacyExport = savedInstanceState?.getString("legacyExport")?.let(ExportKind::valueOf)
         importFor = savedInstanceState?.getString("importFor")
         local = File(filesDir,"backing/current.wav").takeIf { it.isFile }
         val systemDefault=if(Build.VERSION.SDK_INT>=29) Source.SYSTEM else Source.MIC
@@ -353,7 +353,6 @@ class MainActivity : Activity() {
         source=Source.entries.find { it.name==rememberedMode } ?: systemDefault
         if (source.requiresCapture && Build.VERSION.SDK_INT<29) source=Source.MIC
         if (source == Source.LOCAL && local == null) source = Source.MIC
-        if (source == Source.CONTROL) source = systemDefault
         updateSource()
         pendingConsent = savedInstanceState?.getBoolean("consent") ?: false
         val id = savedInstanceState?.getInt("preferred")
@@ -372,7 +371,7 @@ class MainActivity : Activity() {
         state.putString("take",current?.name)
         state.putString("pending",pending?.name)
         temporaryMix?.let { state.putIntArray("mix",intArrayOf(it.vocal,it.music,it.delayMs)) }
-        state.putString("export",exportName)
+        state.putString("legacyExport",legacyExport?.name)
         state.putString("importFor",importFor)
         state.putBoolean("consent",pendingConsent)
         state.putInt("preferred",preferred?.id ?: -1)
@@ -450,7 +449,15 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code,permissions,results)
-        if (code != 100 || isFinishing) return
+        if (isFinishing) return
+        if (code==104) {
+            val kind=legacyExport ?: return
+            legacyExport=null
+            if (results.firstOrNull()==PackageManager.PERMISSION_GRANTED) afterResume { export(kind) }
+            else toast("当前系统版本需要存储权限才能导出到公共目录")
+            return
+        }
+        if (code != 100) return
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             afterResume { askForTrack() }
         } else {
@@ -536,7 +543,6 @@ class MainActivity : Activity() {
             return
         }
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (source==Source.CONTROL) { source=Source.SYSTEM; updateSource() }
         refreshInputs()
         if (action==EndAction.RESTART) {
             file?.let(scratch::clear)
@@ -725,7 +731,7 @@ class MainActivity : Activity() {
         val report = file.report()
         if (scratch.contains(file)) {
             AlertDialog.Builder(this).setTitle("本段详情 · 未保存").setMessage(report)
-                .setNeutralButton("导出详情") { _,_ -> export("txt") }
+                .setNeutralButton("导出详情") { _,_ -> export(ExportKind.DETAILS) }
                 .setPositiveButton("关闭",null).show()
             return
         }
@@ -743,7 +749,7 @@ class MainActivity : Activity() {
                         } else toast("未能删除录音")
                         syncButtons()
                     }.setNegativeButton("取消",null).show()
-            }.setNeutralButton("导出详情") { _,_ -> export("txt") }
+            }.setNeutralButton("导出详情") { _,_ -> export(ExportKind.DETAILS) }
             .setPositiveButton("关闭",null).show()
     }
 
@@ -759,7 +765,6 @@ class MainActivity : Activity() {
             Source.SYSTEM -> "系统伴奏"
             Source.MIC -> "仅人声"
             Source.LOCAL -> "本地伴奏"
-            Source.CONTROL -> "自检"
         }
         sourceButton.contentDescription="选择伴奏 · ${source.title}"
         sourceButton.setTextColor(if(sourceButton.lit) SEA else SUBTLE)
@@ -774,7 +779,6 @@ class MainActivity : Activity() {
             Source.MIC -> "仅录人声"
             Source.SYSTEM -> "系统伴奏  ·  跟随当前播放"
             Source.LOCAL -> "导入本地伴奏…"
-            Source.CONTROL -> "采集自检  ·  6 秒轻噪声"
         } }
         AlertDialog.Builder(this).setTitle("伴奏")
             .setSingleChoiceItems(labels.toTypedArray(),options.indexOf(source)) { d,i ->
@@ -784,7 +788,6 @@ class MainActivity : Activity() {
                 else {
                     source=options[i]
                     updateSource()
-                    if(source==Source.CONTROL) toast("自检会播放六秒轻噪声，请先调低音量")
                 }
             }.setNegativeButton("取消",null).show()
     }
@@ -902,32 +905,66 @@ class MainActivity : Activity() {
     }
 
     private fun chooseExport() {
-        val file = current ?: return
+        val vocal = current ?: return
         stopPlayer()
-        val actions = mutableListOf("原始人声 WAV" to "wav")
-        if (file.hasMusic()) actions += "独立伴奏 WAV" to "music.wav"
-        actions += "当前混音 WAV" to "mix.wav"
-        actions += "音高与频谱视频 MP4" to "mp4"
-        actions += "录音详情 TXT" to "txt"
-        AlertDialog.Builder(this).setTitle("导出到文件")
-            .setItems(actions.map { it.first }.toTypedArray()) { _,i -> export(actions[i].second) }
-            .setNegativeButton("取消",null).show()
+        val list = LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(18),dp(10),dp(18),dp(4))
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("导出并分享")
+            .setView(ScrollView(this).apply { addView(list) })
+            .setNegativeButton("取消",null).create()
+        val chart=if (monitor.waterfall) "声谱" else "频峰"
+        for (kind in ExportKind.choices(vocal)) {
+            val description=when(kind) {
+                ExportKind.VIDEO -> "音高和${chart} · 保存到相册"
+                ExportKind.MIX -> "使用当前混音"
+                ExportKind.VOCAL -> "麦克风原声"
+                else -> "独立伴奏轨"
+            }
+            list.row(8).apply {
+                val video=kind==ExportKind.VIDEO
+                setPadding(dp(16),dp(11),dp(16),dp(11))
+                background=RippleDrawable(ColorStateList.valueOf(0x35FFFFFF),
+                    box(if (video) 0xff1b4041.toInt() else SURFACE,14),null)
+                val info=LinearLayout(this@MainActivity).apply {
+                    orientation=LinearLayout.VERTICAL
+                    label(kind.label,16f,if(video) SEA else INK,true)
+                    label(description,12f,MUTED,top=4)
+                }
+                item(info,width=0,weight=1f)
+                label(kind.suffix.uppercase(Locale.ROOT),13f,if(video) SEA else SUBTLE,true,gap=6)
+                contentDescription=kind.label+"，"+description
+                isFocusable=true
+                setOnClickListener {
+                    dialog.dismiss()
+                    export(kind)
+                }
+            }
+        }
+        dialog.show()
     }
 
-    private fun export(ext: String) {
-        val file = current ?: return
-        val name = file.nameWithoutExtension + "." + ext
-        val destination = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = when (ext) {
-                "mp4" -> "video/mp4"
-                "txt" -> "text/plain"
-                else -> "audio/wav"
-            }
-            putExtra(Intent.EXTRA_TITLE,"随唱_$name")
+    private fun export(kind: ExportKind) {
+        val vocal=current ?: return
+        if (Build.VERSION.SDK_INT<29 &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED) {
+            legacyExport=kind
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),104)
+            return
         }
-        exportName = name
-        runCatching { startActivityForResult(destination,101) }.onFailure { toast("无法打开文件选择器") }
+        val choice=settings(vocal)
+        val waterfall=monitor.waterfall
+        background(if (kind==ExportKind.VIDEO) "合成视频" else "正在导出",{ update ->
+            MediaExport.render(applicationContext,vocal,kind,choice,waterfall,update)
+        }) { saved ->
+            val location=if(kind==ExportKind.VIDEO) "相册 · 随唱" else "${kind.folder}/随唱"
+            afterResume {
+                runCatching { startActivity(Intent.createChooser(saved.shareIntent(),null)) }
+                    .onSuccess { toast("已保存至$location") }
+                    .onFailure { toast("已保存至$location，未能打开分享面板") }
+            }
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -948,42 +985,6 @@ class MainActivity : Activity() {
             if (resultCode == RESULT_OK) data?.data?.let { uri -> afterResume { importMusic(uri,target) } }
             return
         }
-        if (requestCode != 101) return
-        val name = exportName ?: return
-        exportName = null
-        if (resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        afterResume { writeExport(name,uri) }
-    }
-
-    private fun writeExport(name: String, uri: Uri) {
-        val vocal = findTake(name.substringBefore('.')+".wav")
-        val kind = name.substringAfter('.')
-        val choice = settings(vocal)
-        background(if (kind=="mp4") "合成视频" else "正在导出",{ update ->
-            val temps = mutableListOf<File>()
-            fun temp(suffix: String) = File.createTempFile("export-",suffix,cacheDir).also { temps.add(it) }
-            try {
-                val sourceFile = when (kind) {
-                    "wav" -> vocal
-                    "music.wav" -> vocal.related("music.wav")
-                    "txt" -> temp(".txt").apply { writeText(vocal.report()) }
-                    "mix.wav" -> temp(".wav").also { AudioMix.render(vocal,it,choice,update) }
-                    "mp4" -> {
-                        val mix = temp(".wav")
-                        AudioMix.render(vocal,mix,choice) { update(it/10) }
-                        temp(".mp4").also { out ->
-                            PracticeVideo.render(vocal,mix,out) { update(10+it*85/100) }
-                        }
-                    }
-                    else -> error("导出类型无效")
-                }
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                sourceFile.inputStream().use { input ->
-                    checkNotNull(contentResolver.openOutputStream(uri,"wt")).use { dst -> input.copyTo(dst) }
-                }
-            } finally { temps.forEach { it.delete() } }
-        }) { toast("导出完成") }
     }
 
     private fun <T> background(message: String, work: ((Int) -> Unit) -> T, done: (T) -> Unit) {

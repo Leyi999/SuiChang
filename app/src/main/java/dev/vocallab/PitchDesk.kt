@@ -44,7 +44,8 @@ internal class PitchDesk(context: Context) : View(context) {
     private var pinned = false
     private var seconds = prefs.getFloat("seconds",6f).coerceIn(2f,12f)
     private var rows = prefs.getFloat("rows",24f).coerceIn(10f,42f)
-    private var waterfall = prefs.getBoolean("waterfall",false)
+    var waterfall = prefs.getBoolean("showSpectrogram",true)
+        private set
     private var focus = 0
     private var ratio = prefs.getFloat("ratio",.59f).coerceIn(.28f,.76f)
     private var split = 0f
@@ -59,21 +60,7 @@ internal class PitchDesk(context: Context) : View(context) {
     private var initX = 0f
     private var initY = 0f
     var seek: ((Long)->Unit)? = null
-    private val spectra = Bitmap.createBitmap(490,160,Bitmap.Config.ARGB_8888)
-    private val pixels = IntArray(490 * 160)
-    private val colors = IntArray(101) { i ->
-        val palette = intArrayOf(0xff0d1625.toInt(),0xff18305a.toInt(),0xff2962ac.toInt(),
-            0xff39c2e1.toInt(),SEA,0xffffd078.toInt(),0xffff9561.toInt())
-        val f = i*.06f
-        val n = f.toInt().coerceAtMost(5)
-        interpolate(palette[n],palette[n+1],f-n)
-    }
-
-    private fun interpolate(a: Int, b: Int, f: Float): Int {
-        fun part(x:Int,y:Int) = (x+(y-x)*f).roundToInt()
-        return Color.rgb(part(Color.red(a),Color.red(b)),part(Color.green(a),Color.green(b)),
-            part(Color.blue(a),Color.blue(b)))
-    }
+    private val spectrogram=Spectrogram()
 
     fun reset(recording: Boolean = false) {
         live.clear()
@@ -325,19 +312,7 @@ internal class PitchDesk(context: Context) : View(context) {
             val edge=w-34f
             val start=now-((cursorX-left)/scaleX).roundToLong()
             val columns=(seconds*40).roundToInt().coerceIn(2,480)
-            pixels.fill(colors[0],0,columns*160)
-            val list:Iterable<VoiceAnalysis.Frame> = if(input) live else review
-            for (frame in list) {
-                val col=((frame.timeMs-start)/25f).roundToInt()
-                if (col !in 0 until columns) continue
-                for (i in 0..159) {
-                    val t=((frame.spectrum[i]+83)*1.38f).toInt().coerceIn(0,100)
-                    pixels[(159-i)*columns+col]=colors[t]
-                }
-            }
-            spectra.setPixels(pixels,0,columns,0,0,columns,160)
-            p.color=INK; p.isFilterBitmap=true
-            c.drawBitmap(spectra,Rect(0,0,columns,160),RectF(left,top,edge,b),p)
+            spectrogram.draw(c,if(input) live else review,start,40,columns,left,top,edge,b)
             val n=if(range>104) 4 else 2
             for (i in 0..n) {
                 val yy=b-range*i/n
@@ -347,7 +322,7 @@ internal class PitchDesk(context: Context) : View(context) {
             line(c,cursorX,top,cursorX,b,SUN,1f)
             text(c,"频率 / Hz",left,b+15,10f,SUBTLE)
             text(c,"弱",edge-112,b+15,10f,SUBTLE)
-            for(i in 0..80) fill(c,edge-95+i,b+8,edge-94+i,b+13,colors[10+i])
+            for(i in 0..80) fill(c,edge-95+i,b+8,edge-94+i,b+13,spectrogram.colors[10+i])
             text(c,"强",edge,b+15,10f,SUBTLE,Paint.Align.RIGHT)
             return
         }
@@ -470,7 +445,7 @@ internal class PitchDesk(context: Context) : View(context) {
                 }
                 performClick()
             }
-            prefs.edit().putFloat("ratio",ratio).putBoolean("waterfall",waterfall)
+            prefs.edit().putFloat("ratio",ratio).putBoolean("showSpectrogram",waterfall)
                 .putFloat("rows",rows).putFloat("seconds",seconds).apply()
             invalidate()
         }

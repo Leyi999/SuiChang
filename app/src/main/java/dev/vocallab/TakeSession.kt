@@ -5,7 +5,6 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.MediaPlayer
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import java.io.File
@@ -18,8 +17,7 @@ import kotlin.concurrent.thread
 internal enum class Source(val title: String, val requiresCapture: Boolean = false) {
     MIC("仅录人声"),
     SYSTEM("系统伴奏", true),
-    LOCAL("本地伴奏"),
-    CONTROL("采集自检", true)
+    LOCAL("本地伴奏")
 }
 
 internal fun File.related(suffix: String) = File(parentFile, nameWithoutExtension + "." + suffix)
@@ -44,7 +42,6 @@ internal class TakeSession(
     private val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date())
     private val dir = File(host.cacheDir,"practice").apply { mkdirs() }
     private val music = File(dir,"$stamp.music.wav")
-    private val control = File(host.cacheDir,"test-$stamp.wav")
     private val projection = capture.takeIf { source.requiresCapture }
     private var mic: MicRecorder? = null
     private var backing: MediaPlayer? = null
@@ -54,22 +51,15 @@ internal class TakeSession(
     private var localFailed = false
 
     fun start(data: Intent?) {
-        if (source == Source.LOCAL || source == Source.CONTROL) {
+        if (source == Source.LOCAL) {
             status("准备播放音频…")
             thread(name = "Suichang-Prepare") {
                 val result = runCatching {
-                    val file = if (source == Source.CONTROL) {
-                        CaptureControl.make(control)
-                        control
-                    } else {
-                        checkNotNull(local?.takeIf { it.isFile }) { "请重新导入伴奏" }
-                    }
+                    val file = checkNotNull(local?.takeIf { it.isFile }) { "请重新导入伴奏" }
                     val player = MediaPlayer()
                     try {
                         val attr = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        if (source == Source.CONTROL && Build.VERSION.SDK_INT >= 29)
-                            attr.setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_ALL)
                         player.setAudioAttributes(attr.build())
                         player.setDataSource(file.absolutePath)
                         player.prepare()
@@ -79,7 +69,6 @@ internal class TakeSession(
                 main.post {
                     if (stopping) {
                         result.getOrNull()?.release()
-                        control.delete()
                     } else result.fold({ p ->
                         backing = p
                         p.setOnErrorListener { _,_,_ ->
@@ -102,18 +91,8 @@ internal class TakeSession(
         } else {
             if (data == null && !capture.active) return complete(null,"共享已结束，请重新授权",null)
             status("正在连接系统音频…")
-            capture.start(data,source == Source.CONTROL,music,status,::stop) { ready ->
-                if (!stopping) {
-                    if (!ready) {
-                        backing?.release()
-                        backing = null
-                        if (source == Source.CONTROL) {
-                            complete(null,"自检未能启动，请检查系统音频授权",null)
-                            return@start
-                        }
-                    }
-                    beginMic()
-                }
+            capture.start(data,music,status,::stop) {
+                if (!stopping) beginMic()
             }
         }
     }
@@ -126,7 +105,7 @@ internal class TakeSession(
                     runCatching {
                         p.start()
                         playbackStart = System.nanoTime()
-                        status(if (source == Source.LOCAL) "本地伴奏播放中" else "正在播放短噪声 · 约 6 秒后自动停止")
+                        status("本地伴奏播放中")
                     }.onFailure { localFailed = true; status("伴奏播放失败 · 保留人声") }
                 }
             }
@@ -140,7 +119,6 @@ internal class TakeSession(
                 }
             }
             onFrame(frame)
-            if (source == Source.CONTROL && frame.timeMs >= 6700) stop()
         },::complete).also { it.start() }
     }
 
@@ -158,7 +136,6 @@ internal class TakeSession(
         stopping = true
         backing?.release()
         backing = null
-        control.delete()
         val done: (TrackTiming?) -> Unit = { timing ->
             thread(name = "Suichang-Save") {
                 var issue = error

@@ -14,7 +14,9 @@ internal const val CORAL = 0xFFFF817F.toInt()
 
 
 /** Draws the off-screen video chart without an Activity or View. */
-internal class VocalChart {
+internal class VocalChart(private val fps:Int, waterfall:Boolean) {
+    private val waterfallImage = if (waterfall) Spectrogram() else null
+    private val history = ArrayDeque<VoiceAnalysis.Frame>()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val labels = arrayOf("0", "2", "4", "6", "8 kHz")
     private val harmonicLabels = Array(8) { "H" + (it+1) }
@@ -31,6 +33,7 @@ internal class VocalChart {
     private val timesLabel = arrayOf("−6 s","−4 s","−2 s","现在")
 
     fun reset() {
+        history.clear()
         next = 0
         size = 0
         latest = 0
@@ -41,6 +44,10 @@ internal class VocalChart {
     fun add(frame: VoiceAnalysis.Frame) {
         if (frame.timeMs < latest || frame.timeMs - latest > 300) reset()
         current = frame
+        if (waterfallImage!=null) {
+            history.addLast(frame)
+            while (history.size>6*fps) history.removeFirst()
+        }
         latest = frame.timeMs
         val midi = if (frame.hz > 0) VoiceAnalysis.midi(frame.hz).toFloat() else 0f
         if (midi > 0 && (!started || abs(midi-center) > 7.5f)) {
@@ -108,7 +115,21 @@ internal class VocalChart {
             prev = value
         }
         canvas.restore()
-        drawSpectrum(canvas,width,bottom+24*d,height-21*d,d)
+        if (waterfallImage!=null) {
+            val y=bottom+28*d
+            val base=height-24*d
+            waterfallImage.draw(canvas,history,latest-6000+1000/fps,fps,6*fps,left,y,right,base)
+            line.textAlign=Paint.Align.LEFT
+            line.textSize=9.3f*d
+            line.strokeWidth=.6f*d
+            for (i in 0..2) {
+                val at=base-(base-y)*i/2
+                line.color=MUTED
+                canvas.drawText(if (i==0) "0" else "${4*i}k",0f,at+3*d,line)
+                line.color=0x425b7694
+                canvas.drawLine(left,at,right,at,line)
+            }
+        } else drawSpectrum(canvas,width,bottom+24*d,height-21*d,d)
         val level = current?.rmsDb ?: -120.0
         val peak = current?.peakDb ?: -120.0
         val segment = width/48f

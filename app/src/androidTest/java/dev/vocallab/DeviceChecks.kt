@@ -3,6 +3,13 @@ package dev.vocallab
 import android.app.Activity
 import android.app.Instrumentation
 import android.os.ParcelFileDescriptor
+import android.os.Build
+import android.content.Intent
+import android.provider.MediaStore.MediaColumns
+import android.view.accessibility.AccessibilityNodeInfo
+import android.accessibilityservice.AccessibilityService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.view.View
 import android.view.ViewGroup
 import android.media.MediaExtractor
@@ -20,9 +27,11 @@ import kotlin.math.abs
 /** On-device, no permissions. Two seconds of generated calibration noise and pulses only. */
 class DeviceChecks : Instrumentation() {
     private var testUi = false
+    private var publish = false
 
     override fun onCreate(arguments: Bundle?) {
         testUi = arguments?.getString("ui") == "true"
+        publish = arguments?.getString("publish") == "true" && Build.VERSION.SDK_INT>=29
         super.onCreate(arguments)
         start()
     }
@@ -109,7 +118,112 @@ class DeviceChecks : Instrumentation() {
         val frames = stereoFrames(roundTrip)
         check(abs(frames - 96_000) <= 6144) { "Unexpected reimport length $frames" }
         report.appendLine("MP4 audio reimport, $frames frames")
+        if (publish) checkAudioExports(vocal,mix,report)
         if (testUi) checkTransport(vocal, report)
+    }
+
+    /** Only the media rows created from our calibration clips are removed. */
+    private fun checkAudioExports(vocal: File, mix: File, report: StringBuilder) {
+        val resolver = targetContext.contentResolver
+        for (kind in listOf(ExportKind.MIX,ExportKind.VOCAL,ExportKind.SYSTEM,ExportKind.DETAILS)) {
+            val result = MediaExport.render(targetContext,vocal,kind,MixSettings(),true) {}
+            try {
+                checkShared(kind,result.shareIntent())
+                val bytes=checkNotNull(resolver.openInputStream(result.uri)).use { it.readBytes() }
+                val expected=when(kind) {
+                    ExportKind.MIX -> mix.readBytes()
+                    ExportKind.VOCAL -> vocal.readBytes()
+                    ExportKind.SYSTEM -> vocal.related("music.wav").readBytes()
+                    else -> vocal.report().toByteArray()
+                }
+                check(bytes.contentEquals(expected)) { "Incorrect track for $kind" }
+                report.appendLine("Published $kind, verified path, MIME, read grant and ${bytes.size} bytes")
+            } finally {
+                check(resolver.delete(result.uri,null,null)==1)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun checkShared(kind:ExportKind, intent:Intent) {
+        check(intent.action==Intent.ACTION_SEND && intent.type==kind.mime)
+        val uri=checkNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        check(uri.scheme=="content" && uri==intent.clipData?.getItemAt(0)?.uri)
+        check(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION!=0)
+        check(intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION==0)
+        if (Build.VERSION.SDK_INT>=29) {
+            val columns=arrayOf(MediaColumns.DISPLAY_NAME,MediaColumns.RELATIVE_PATH,
+                MediaColumns.IS_PENDING,MediaColumns.SIZE,MediaColumns.MIME_TYPE)
+            checkNotNull(targetContext.contentResolver.query(uri,columns,null,null,null)).use { row ->
+                check(row.moveToFirst())
+                check(row.getString(0).startsWith("随唱_${kind.label}_"))
+                check(row.getString(1)=="${kind.folder}/随唱/")
+                check(row.getInt(2)==0 && row.getLong(3)>0L)
+                check(row.getString(4).substringBefore('/')==kind.mime.substringBefore('/'))
+            }
+        }
+    }
+
+    /** Click the video entry, observe the system chooser, and back out without selecting any recipient. */
+    @Suppress("DEPRECATION")
+    private fun checkVideoShare(report: StringBuilder) {
+        val sent=CountDownLatch(1)
+        var payload:Intent?=null
+        val intercept=object:ActivityMonitor() {
+            override fun onStartActivity(intent:Intent): ActivityResult? {
+                if (intent.action==Intent.ACTION_CHOOSER) {
+                    payload=intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                    sent.countDown()
+                }
+                return null
+            }
+        }
+        addMonitor(intercept)
+        try {
+            var tapped=false
+            for (attempt in 0..29) {
+                Thread.sleep(100)
+                val root=uiAutomation.rootInActiveWindow ?: continue
+                if (root.packageName!="dev.vocallab") continue
+                val item=root.findAccessibilityNodeInfosByText("视频")
+                    .firstOrNull { it.isClickable && it.contentDescription?.startsWith("视频，")==true }
+                if (item!=null && item.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    tapped=true
+                    break
+                }
+            }
+            check(tapped) { "No video export option" }
+            check(sent.await(60,TimeUnit.SECONDS)) { "No share intent after export" }
+            val send=checkNotNull(payload)
+            val uri=checkNotNull(send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            try {
+                checkShared(ExportKind.VIDEO,send)
+                check("/video/media/" in uri.path.orEmpty())
+                val columns=arrayOf("width","height","duration")
+                val resolver=targetContext.contentResolver
+                checkNotNull(resolver.query(uri,columns,null,null,null)).use { row ->
+                    check(row.moveToFirst() && row.getInt(0)>0 && row.getInt(1)>0 && row.getLong(2) in 1700..2300)
+                    report.appendLine("Gallery video ${row.getInt(0)}x${row.getInt(1)} ${row.getLong(2)} ms")
+                }
+                for (attempt in 0..39) {
+                    Thread.sleep(100)
+                    val pkg=uiAutomation.rootInActiveWindow?.packageName?.toString()
+                    if (pkg=="com.android.intentresolver" || pkg=="android") {
+                        Thread.sleep(400)
+                        if (uiAutomation.rootInActiveWindow?.packageName?.toString()==pkg) {
+                            uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                            report.appendLine("System chooser opened ($pkg), dismissed without sending")
+                            return
+                        }
+                    }
+                }
+                error("Could not observe the system chooser")
+            } finally {
+                check(targetContext.contentResolver.delete(uri,null,null)==1)
+            }
+        } finally {
+            removeMonitor(intercept)
+        }
     }
 
     /** Exercise the real buttons with a synthetic draft. No recording or audio playback. */
@@ -150,8 +264,11 @@ class DeviceChecks : Instrumentation() {
                 activity.acceptDraft(tmp,false)
                 check(key("回听").isEnabled && key("保存").isEnabled && key("重置").isEnabled)
                 check(tmp.isFile && !saved.exists())
+                if (publish) check(key("导出").performClick())
             }
+            if (publish) checkVideoShare(report)
             ui {
+                check(tmp.isFile && !saved.exists())
                 check(key("重置").performClick())
                 check(!tmp.exists() && !saved.exists() && !key("保存").isEnabled)
             }

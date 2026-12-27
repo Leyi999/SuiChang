@@ -59,16 +59,16 @@ internal class PlaybackCapture(
     }
 
     fun start(
-        data: Intent?, control: Boolean, music: File,
-        onStatus: (String) -> Unit, onInterrupted: () -> Unit, onReady: (Boolean) -> Unit
+        data: Intent?, music: File,
+        onStatus: (String) -> Unit, onInterrupted: () -> Unit, onReady: () -> Unit
     ) {
         if (current != null) {
             onStatus("已有伴奏录制任务")
-            onReady(false)
+            onReady()
             return
         }
         main.removeCallbacks(idleTimeout)
-        val take = Take(music, control, onStatus, onInterrupted, onReady)
+        val take = Take(music, onStatus, onInterrupted, onReady)
         current = take
         take.begin(data)
     }
@@ -132,10 +132,9 @@ internal class PlaybackCapture(
 
     private inner class Take(
         private val file: File,
-        private val control: Boolean,
         private val status: (String) -> Unit,
         private val interruptedByUser: () -> Unit,
-        private val ready: (Boolean) -> Unit
+        private val ready: () -> Unit
     ) {
         private val waiters = mutableListOf<(TrackTiming?) -> Unit>()
         private val log = StringBuilder()
@@ -162,7 +161,7 @@ internal class PlaybackCapture(
         }
 
         fun begin(data: Intent?) {
-            val mode = if (control) "自检 · 仅随唱" else "系统伴奏 · 允许采集的媒体，排除随唱"
+            val mode = "系统伴奏 · 允许采集的媒体，排除随唱"
             log.appendLine("伴奏来源  $mode · Android API ${Build.VERSION.SDK_INT}")
             if (Build.VERSION.SDK_INT < 29) return complete(null, "系统版本不支持内部音频采集")
             if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -211,7 +210,7 @@ internal class PlaybackCapture(
             status(message)
             if (!notified) {
                 notified = true
-                ready(false)
+                ready()
             }
             waiters.forEach { it(timing) }
             waiters.clear()
@@ -239,15 +238,11 @@ internal class PlaybackCapture(
                 file.parentFile?.mkdirs()
                 val builder = AudioPlaybackCaptureConfiguration.Builder(token)
                 val self = android.os.Process.myUid()
-                val config = if (control) {
-                    builder.addMatchingUid(self).addMatchingUsage(AudioAttributes.USAGE_MEDIA).build()
-                } else {
-                    builder.excludeUid(self)
-                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                        .build()
-                }
+                val config = builder.excludeUid(self)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .build()
                 val stereo = AudioFormat.CHANNEL_IN_STEREO
                 val pcm = AudioFormat.ENCODING_PCM_16BIT
                 val minimum = AudioRecord.getMinBufferSize(rate, stereo, pcm)
@@ -272,7 +267,7 @@ internal class PlaybackCapture(
                         if (!stopping) {
                             notified = true
                             status("伴奏采集已启动，等待信号")
-                            ready(true)
+                            ready()
                         }
                     }
                     var lastRead = SystemClock.elapsedRealtime()
