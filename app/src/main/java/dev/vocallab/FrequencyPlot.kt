@@ -57,7 +57,7 @@ internal class FrequencyPlot {
     fun legend(c:Canvas,r:Float,b:Float) {
         label(c,"弱",r-108,b+16,SUBTLE)
         for(i in 0..80) {
-            ink.color=spectra.colors[10+i]
+            ink.color=SpectrogramPalette[(i*100+40)/80]
             c.drawRect(r-94+i,b+9,r-92+i,b+14,ink)
         }
         label(c,"强",r,b+16,SUBTLE,Paint.Align.RIGHT)

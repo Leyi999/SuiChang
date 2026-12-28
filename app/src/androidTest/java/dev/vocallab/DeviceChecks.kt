@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import java.io.File
@@ -113,6 +114,7 @@ class DeviceChecks : Instrumentation() {
         }
         PracticeVideo.render(vocal, mix, video) {}
         inspectVideo(video, report)
+        checkSpectrogramVideo(video, report)
         val peakVideo=File(dir,"peak.mp4")
         PracticeVideo.render(vocal,mix,peakVideo,false,SpectrumOptions(8000,0,100)) {}
         report.appendLine("8 kHz frequency peaks")
@@ -392,6 +394,31 @@ class DeviceChecks : Instrumentation() {
         val size = header.getInt(40).toLong()
         check(size > 0 && size % 4 == 0L && file.length() == size + 44)
         return size / 4
+    }
+
+    /** Verify that the blue range survives the actual H.264 conversion and decoding. */
+    private fun checkSpectrogramVideo(file: File, report: StringBuilder) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val frame = checkNotNull(retriever.getFrameAtTime(1_500_000L, MediaMetadataRetriever.OPTION_CLOSEST))
+            try {
+                // At 1.5 s the calibration noise fills the right quarter of the six-second plot.
+                var blue = 0
+                for (y in frame.height*65/100 until frame.height*80/100 step 4) {
+                    for (x in frame.width*80/100 until frame.width*90/100 step 4) {
+                        val pixel = frame.getPixel(x,y)
+                        if (android.graphics.Color.blue(pixel) - android.graphics.Color.red(pixel) > 25) blue++
+                    }
+                }
+                check(blue > 100) { "Missing blue spectrum in exported video" }
+                report.appendLine("Decoded MP4: blue spectrogram confirmed ($blue samples)")
+            } finally {
+                frame.recycle()
+            }
+        } finally {
+            retriever.release()
+        }
     }
 
     private fun inspectVideo(file: File, report: StringBuilder) {
