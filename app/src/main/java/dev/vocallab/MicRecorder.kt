@@ -111,7 +111,7 @@ internal class MicRecorder(
     private fun runTake() {
         val tmp = File(dir, "$stamp.part")
         val target = File(dir, "$stamp.wav")
-        val log = StringBuilder("随唱 0.6.1\n${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
+        val log = StringBuilder("随唱 0.7.0\n${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
         var mic: AudioRecord? = null
         var timing: TrackTiming? = null
         var issue: String? = null

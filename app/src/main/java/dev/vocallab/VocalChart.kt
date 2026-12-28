@@ -8,25 +8,15 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
     private val plot=FrequencyPlot()
     private val history = ArrayDeque<VoiceAnalysis.Frame>()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val times = LongArray(400)
-    private val pitches = FloatArray(times.size)
-    private var next = 0
-    private var size = 0
-    private var center = 60
+    private val trace = PitchTrace()
     private var current: VoiceAnalysis.Frame? = null
     private var latest = 0L
-    private var started = false
-    private val noteNames = Array(128) { VoiceAnalysis.note(it) }
+    private val axis = PitchAxis()
     private val timesLabel = arrayOf("−6 s","−4 s","−2 s","现在")
 
     fun reset() {
         history.clear()
-        next = 0
-        size = 0
-        latest = 0
-        center = 60
         current = null
-        started = false
     }
     fun add(frame: VoiceAnalysis.Frame) {
         if (frame.timeMs < latest || frame.timeMs - latest > 300) reset()
@@ -34,35 +24,25 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
         history.addLast(frame)
         while (history.size>6*fps) history.removeFirst()
         latest = frame.timeMs
-        val midi = if (frame.hz > 0) VoiceAnalysis.midi(frame.hz).toFloat() else 0f
-        if (midi > 0 && (!started || abs(midi-center) > 7.5f)) {
-            center = (midi/3).roundToInt()*3
-            started = true
-        }
-        times[next] = latest
-        pitches[next] = midi
-        next = (next+1) % times.size
-        size = min(times.size,size+1)
     }
+
     fun draw(canvas: Canvas, width: Float, height: Float, d: Float) {
         if (width <= 60*d || height <= 100*d) return
         val spectrumHeight = minOf(height * .35f, 110*d)
-        val left = 32*d
-        val right = width - 6*d
+        val left = PitchRange.GUTTER*d
+        val right = width - left
         val top = 12*d
         val bottom = height - 42*d - spectrumHeight
-        val step = (bottom-top)/18
+        val scale = options.pitchScale
+        val step = (bottom-top)/scale.rows
         val mid = (bottom+top)/2
-        line.textSize = 10.5f*d
-        line.strokeWidth = d
-        line.textAlign = Paint.Align.LEFT
-        for (i in -3..3) {
-            val y = mid - 3*i*step
-            line.color = if (i==0) EDGE else SURFACE
-            canvas.drawLine(left,y,right,y,line)
-            line.color = SILVER
-            canvas.drawText(noteNames[center+3*i],0f,y+3.6f*d,line)
-        }
+        val center = scale.center
+        canvas.save()
+        canvas.scale(d,d)
+        axis.draw(canvas,width/d,top/d,bottom/d,center,scale.rows)
+        canvas.restore()
+        line.textSize = 9.6f*d
+        line.strokeWidth = .7f*d
         for (i in 0..3) {
             val x = left + i*(right-left)/3
             line.color = SURFACE
@@ -72,32 +52,12 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
             canvas.drawText(timesLabel[i],x,bottom+16*d,line)
         }
         canvas.save()
-        canvas.clipRect(left-4*d,top-5*d,right+5*d,bottom+5*d)
-        line.color = BRIGHT
-        line.strokeWidth = 2.5f*d
-        var prev = 0f
-        var prevX = 0f
-        var prevY = 0f
-        for (i in 0 until size) {
-            val at = (next-size+i+times.size)%times.size
-            val age = latest-times[at]
-            if (age > 6000) continue
-            val value = pitches[at]
-            if (value > 0) {
-                val x = right-(right-left)*age/6000f
-                val y = mid-(value-center)*step
-                if (prev > 0 && abs(prev-value) < 5) canvas.drawLine(prevX,prevY,x,y,line)
-                else canvas.drawPoint(x,y,line)
-                if (age == 0L) {
-                    line.color = 0x3bff182e
-                    canvas.drawCircle(x,y,8*d,line)
-                    line.color = RED
-                    canvas.drawCircle(x,y,4*d,line)
-                }
-                prevX = x
-                prevY = y
-            }
-            prev = value
+        canvas.clipRect(left,top-2*d,right+2*d,bottom+2*d)
+        trace.draw(canvas,history,latest,right,(right-left)/6000f,mid,center,step,1f*d,options,fps)
+        current?.takeIf { it.hz>0 }?.let {
+            val y = mid - (VoiceAnalysis.midi(it.hz).toFloat()-center)*step
+            line.color = RED
+            canvas.drawCircle(right,y,d,line)
         }
         canvas.restore()
         canvas.save()
@@ -108,7 +68,7 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
             plot.waterfall(canvas,history,latest-6000+1000/fps,fps,6*fps,left/d,y,right/d,base,options)
         } else {
             val profile=ToneProfile.at(history,history.lastIndex,options.averageMs,false)
-            plot.peaks(canvas,current,profile,options,left/d,y,right/d,base)
+            plot.peaks(canvas,current,profile,options,34f,y,right/d,base)
         }
         canvas.restore()
         val level = current?.rmsDb ?: -120.0

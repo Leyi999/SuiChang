@@ -76,6 +76,7 @@ internal class ReviewReader(private val file: RandomAccessFile) {
     private val count: Long
     private val duration: Long
     private val lastPage: Int
+    private val preroll = 20 // 25 ms blocks, including pitch history before a page boundary
     private val bytes: ByteArray
     private val pcm: ShortArray
     private val pages = mutableMapOf<Int, List<VoiceAnalysis.Frame>>()
@@ -98,7 +99,7 @@ internal class ReviewReader(private val file: RandomAccessFile) {
         count = size / 2
         duration = (count * 1000 / rate).coerceAtLeast(1)
         lastPage = ((count - 1) / rate).toInt()
-        bytes = ByteArray((rate + rate / 10) * 2)
+        bytes = ByteArray((rate + rate * preroll / 40) * 2)
         pcm = ShortArray((rate + 39) / 40)
     }
 
@@ -152,14 +153,14 @@ internal class ReviewReader(private val file: RandomAccessFile) {
         pages[second]?.let { return it }
         val start = second.toLong() * rate
         val end = minOf(count, start + rate)
-        // Preroll the streaming pitch and FFT windows before the first visible sample.
-        var pos = maxOf(0, start - rate/10)
+        // Rebuild enough history to enter a slide before a page boundary.
+        var pos = maxOf(0, start - rate*preroll/40)
         file.seek(44 + pos*2)
         file.readFully(bytes, 0, ((end-pos)*2).toInt())
         val samples = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val analyzer = VoiceAnalysis(rate)
         val frames = ArrayList<VoiceAnalysis.Frame>(40)
-        var step = if (second == 0) 1 else -3
+        var step = if (second == 0) 1 else 1-preroll
         while (pos < end) {
             if (cancelled()) return null
             // Frame endpoints follow the file clock. 44.1 kHz alternates 1102 and 1103 samples.

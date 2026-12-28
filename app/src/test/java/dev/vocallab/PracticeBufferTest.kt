@@ -61,6 +61,20 @@ class PracticeBufferTest {
         assertEquals(64L,take.length())
     }
 
+    @Test fun updateCanResumeFinishedTakeWithoutPublishingIt() {
+        val library=temp.newFolder()
+        val buffer=PracticeBuffer(temp.newFolder(),library)
+        val pending=draft(buffer)
+        val partial=File(buffer.dir,"new.part").apply { writeText("not ready") }
+        assertNull(buffer.resumeAfterUpdate(pending.lastModified()-1))
+        assertEquals(pending, buffer.resumeAfterUpdate(pending.lastModified()))
+        assertTrue(pending.isFile && pending.hasMusic() && pending.related("sync").isFile)
+        assertFalse(partial.exists())
+        assertEquals(0,library.list()!!.size)
+        buffer.clear(pending)
+        assertNull(buffer.resumeAfterUpdate(Long.MAX_VALUE))
+    }
+
     @Test fun canSaveDryVoiceAlone() {
         val buf=PracticeBuffer(temp.newFolder(),temp.newFolder())
         buf.dir.mkdirs()

@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
 @Suppress("DEPRECATION")
 class MainActivity : Activity() {
     companion object {
-        // Activity recreation is allowed to keep the draft, process restart is not.
+        // Ordinary process restarts clear the draft. An in-place app update may resume it once.
         private var started = false
         private const val PICK_BACKING = 103
         private const val PICK_CLIP = 105
@@ -332,19 +332,25 @@ class MainActivity : Activity() {
         val limit=slider("显示范围",original.ceiling/500-6,10) { "0–"+khz(3000+it*500)+" kHz" }
         val gain=slider("声谱灵敏度",original.gain+24,48) { (if(it>24) "+" else "")+(it-24)+" dB" }
         val average=slider("频峰和分析",original.averageMs/50,10) { if(it==0) "单帧" else "平均 ${it*50} ms" }
+        val overlay=CheckBox(this).apply {
+            text="音高图叠加声谱"
+            isChecked=original.pitchBackdrop
+            setTextColor(INK)
+        }
+        panel.item(overlay,top=8)
         panel.label("浅灰区域标出 2–4 kHz。灵敏度只改变声谱颜色。两个频段的占比都以 0–8 kHz 总能量为基准，区间有重叠。",13f,SILVER,top=10)
         panel.label("共振峰为估计值。高音、杂音、削波或音高变化较大时，可能无法可靠估计。",13f,SILVER,top=9)
         AlertDialog.Builder(this).setTitle("频谱设置")
             .setView(ScrollView(this).apply { addView(panel) })
             .setPositiveButton("应用") { _,_ ->
-                monitor.configure(SpectrumOptions(3000+limit.progress*500,gain.progress-24,average.progress*50))
+                monitor.configure(SpectrumOptions(3000+limit.progress*500,gain.progress-24,average.progress*50,overlay.isChecked))
             }.setNeutralButton("恢复默认") { _,_ -> monitor.configure(SpectrumOptions()) }
             .setNegativeButton("取消",null).show()
     }
 
     private fun showGuide() {
         AlertDialog.Builder(this).setTitle("练唱与回听")
-            .setMessage("导入音频或视频后可以回听和分析音轨。点保存才会放入录音库。录音时点重置会从零继续，停止后重置会清空本段。导出会单独保存文件并打开系统分享。下一段录完或退出练习会丢弃未保存的片段。\n\n每格一个半音。上下拖动查看音区，左右拖动回听进度。双指上下捏合调整音域，左右捏合调整时间跨度。双击图表复位。\n\n音名跟随曲线。长按音高图看频率和音分，长按声谱或频峰可读出频段与电平。拖动分隔线改变两图比例。点 kHz 调整频段、灵敏度和平均时长。\n\n分析页可将当前片段设为 A，再唱一次或拖动回听位置，对比 B。A 只保留一份临时频谱和读数，不会保存录音。高低频比为 2–8 kHz 相对 0–2 kHz 的能量比。\n\n系统伴奏会录入允许共享的媒体声音，可能包含其他播放器。随唱不读取屏幕画面。每段结束即停止录音，留在本页可以继续录下一段。结束共享、切到后台、系统撤销或空闲五分钟后需重新授权。\n\n仅录人声和本地伴奏都不需要系统共享。")
+            .setMessage("导入音频或视频后可以回听和分析音轨。点保存才会放入录音库。录音时点重置会从零继续，停止后重置会清空本段。导出会单独保存文件并打开系统分享。下一段录完或退出练习会丢弃未保存的片段。\n\n点音高图左上角切换 G1–G5 和 D1–F6，导出视频使用选定的音域。每格一个半音，当前音名显示在时间旁边。\n\n单指左右拖动回听。双指上下捏合调整音域，左右捏合调整时间跨度。双击音高图回到 G1–G5。长按音高图看频率和音分，长按声谱或频峰可读出频段与电平。拖动分隔线改变两图比例。点 kHz 调整频段、灵敏度和平均时长。打开「音高图叠加声谱」可查看各音高附近的能量，较亮的色带也可能来自泛音。\n\n分析页可将当前片段设为 A，再唱一次或拖动回听位置，对比 B。A 只保留一份临时频谱和读数，不会保存录音。高低频比为 2–8 kHz 相对 0–2 kHz 的能量比。\n\n系统伴奏会录入允许共享的媒体声音，可能包含其他播放器。随唱不读取屏幕画面。每段结束即停止录音，留在本页可以继续录下一段。结束共享、切到后台、系统撤销或空闲五分钟后需重新授权。\n\n仅录人声和本地伴奏都不需要系统共享。")
             .setPositiveButton("知道了",null).show()
     }
 
@@ -394,9 +400,19 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         drawUi()
-        if (!started || savedInstanceState==null) scratch.discardStale()
+        val installed=packageManager.getPackageInfo(packageName,0).lastUpdateTime
+        val updated=!started && installed!=prefs.getLong("installed",0L)
+        pending=when {
+            updated -> {
+                prefs.edit().putLong("installed",installed).apply()
+                scratch.resumeAfterUpdate(installed)
+            }
+            started && savedInstanceState!=null ->
+                savedInstanceState.getString("pending")?.let { File(scratch.dir,it) }?.takeIf { it.isFile }
+            else -> null
+        }
+        if (pending==null && (!started || savedInstanceState==null)) scratch.discardStale()
         started=true
-        pending=savedInstanceState?.getString("pending")?.let { File(scratch.dir,it) }?.takeIf { it.isFile }
         if (pending!=null) temporaryMix=savedInstanceState?.getIntArray("mix")?.let { MixSettings(it[0],it[1],it[2]) }
         current=savedInstanceState?.getString("take")?.let(::findTake)?.takeIf { it.isFile } ?: pending
         legacyExport = savedInstanceState?.getString("legacyExport")?.let(ExportKind::valueOf)
@@ -1032,7 +1048,7 @@ class MainActivity : Activity() {
         }
         val choice=settings(vocal)
         val waterfall=monitor.waterfall
-        val options=monitor.options
+        val options=monitor.exportOptions
         background(if (kind==ExportKind.VIDEO) "合成视频" else "正在导出",{ update ->
             MediaExport.render(applicationContext,vocal,kind,choice,waterfall,options,update)
         }) { saved ->

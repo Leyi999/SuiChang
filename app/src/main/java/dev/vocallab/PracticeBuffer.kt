@@ -43,7 +43,20 @@ internal class PracticeBuffer(cache:File, private val library:File) {
         return result
     }
 
-    /** Run once per cold start. No draft is restored across processes. */
+    /** An APK update can kill the process while a finished take is still open.
+     * Reuse its cache files once, without publishing or copying them to the library. */
+    fun resumeAfterUpdate(installed: Long): File? {
+        val files = dir.listFiles() ?: return null
+        val take = files.filter {
+            it.isFile && it.extension=="wav" && !it.name.endsWith(".music.wav") &&
+                it.length()>44 && it.lastModified()<=installed && it.related("txt").isFile
+        }.maxByOrNull { it.lastModified() } ?: return null
+        val keep = extensions.map { take.related(it) }.toSet()
+        files.filter { it.isFile && it !in keep }.forEach { it.delete() }
+        return take
+    }
+
+    /** An ordinary cold start does not restore unsaved audio. */
     fun discardStale() {
         dir.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
     }

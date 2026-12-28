@@ -112,6 +112,8 @@ class DeviceChecks : Instrumentation() {
         } finally {
             check(library.deleteRecursively())
         }
+        checkDeskAxis(report)
+        checkPitchAxis(report)
         PracticeVideo.render(vocal, mix, video) {}
         inspectVideo(video, report)
         checkSpectrogramVideo(video, report)
@@ -129,6 +131,90 @@ class DeviceChecks : Instrumentation() {
         val sample = checkPracticeFiles(dir,video,report)
         if (publish) checkAudioExports(vocal,mix,report)
         if (testUi) checkTransport(vocal,sample,report)
+    }
+
+    /** A diagonal scrub and a sharp must leave every pixel in both note gutters unchanged. */
+    private fun checkDeskAxis(report:StringBuilder) {
+        val testPrefs="desk-axis-test"
+        val context=object : android.content.ContextWrapper(targetContext) {
+            override fun getSharedPreferences(name:String,mode:Int)=super.getSharedPreferences(testPrefs,mode)
+        }
+        val prefs=context.getSharedPreferences(testPrefs,0)
+        prefs.edit().clear().commit()
+        var result:Result<Unit>?=null
+        runOnMainSync {
+            result=runCatching {
+                val d=context.resources.displayMetrics.density
+                val w=(370*d).toInt()
+                val h=(600*d).toInt()
+                val desk=PitchDesk(context)
+                desk.layout(0,0,w,h)
+                val image=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888)
+                try {
+                    val frames=listOf(65.406,277.18,587.33).mapIndexed { i,hz->
+                        VoiceAnalysis.Frame(hz,9000.0,6000.0,false,1000L*(i+1))
+                    }
+                    fun sides(ms:Long):IntArray {
+                        desk.display(ReviewTrack.Window(frames,6000,FloatArray(0),ms))
+                        desk.draw(android.graphics.Canvas(image))
+                        val gutter=((PitchRange.GUTTER-1)*d).toInt()
+                        val lines=(350*d).toInt()
+                        val both=IntArray(2*gutter*lines)
+                        for (i in 0..1) image.getPixels(both,i*gutter*lines,gutter,
+                            i*(w-gutter),(32*d).toInt(),gutter,lines)
+                        return both
+                    }
+                    val before=sides(1000)
+                    check(before.contentEquals(sides(2000)) && before.contentEquals(sides(3000)))
+                    var position=0L
+                    desk.seek={ position=it }
+                    val start=android.os.SystemClock.uptimeMillis()
+                    fun touch(action:Int,x:Int,y:Int,delay:Long) {
+                        val event=android.view.MotionEvent.obtain(start,start+delay,action,x*d,y*d,0)
+                        desk.onTouchEvent(event)
+                        event.recycle()
+                    }
+                    touch(0,240,150,0)
+                    touch(2,237,160,20)
+                    touch(2,125,166,40)
+                    touch(1,125,166,60)
+                    check(position>4000 && before.contentEquals(sides(position))) { "Axis shifted during scrub" }
+                    report.appendLine("C2 / C♯4 / D5 and diagonal scrub: both note gutters pixel-identical")
+                } finally { image.recycle() }
+            }
+        }
+        prefs.edit().clear().commit()
+        checkNotNull(result).getOrThrow()
+    }
+
+    /** Check the actual off-screen drawing at 1080p, including history after a big leap. */
+    private fun checkPitchAxis(report: StringBuilder) {
+        val bitmap=android.graphics.Bitmap.createBitmap(1080,1390,android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas=android.graphics.Canvas(bitmap)
+        try {
+            for (fps in listOf(30,60)) for (scale in PitchScale.entries) {
+                val chart=VocalChart(fps,true,SpectrumOptions(pitchScale=scale))
+                fun stroke(x:Int):List<Int> {
+                    bitmap.eraseColor(DESK)
+                    chart.draw(canvas,1080f,1390f,3f)
+                    return (0..934).filter { android.graphics.Color.red(bitmap.getPixel(x,it))>150 }
+                }
+                for (i in 1..fps) chart.add(VoiceAnalysis.Frame(65.406,9000.0,6000.0,false,i*1000L/fps))
+                val before=stroke(932)
+                check(before.size in 2..4) { "Video line width ${before.size} px" }
+                for (i in 1..fps) chart.add(VoiceAnalysis.Frame(587.33,9000.0,6000.0,false,1000+i*1000L/fps))
+                val after=stroke(775)
+                val high=stroke(932)
+                check(after==before && high.size in 2..4 && high.last()<after.first()-500)
+                val middle = (high.last()+after.first())/2
+                check((850..860).none { android.graphics.Color.red(bitmap.getPixel(it,middle))>150 }) {
+                    "Real octave jump bridged"
+                }
+                report.appendLine("Video axis: $fps fps, stable C2 to D5 on $scale, ${before.size} px pitch trace")
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun checkPracticeFiles(dir: File, video: File, report: StringBuilder): File {

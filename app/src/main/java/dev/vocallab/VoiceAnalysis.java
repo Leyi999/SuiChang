@@ -12,6 +12,9 @@ public final class VoiceAnalysis {
     private long samples, warnUntil;
     private final int rate;
     private final Spectrum spectrum;
+    private double lastHz, lowerCandidate;
+    private long lowerSince;
+    private long lastVoicedMs;
 
     public VoiceAnalysis(int sampleRate) {
         if (sampleRate < 8000) throw new IllegalArgumentException("sampleRate");
@@ -31,6 +34,7 @@ public final class VoiceAnalysis {
         public final double hz, peakDb, rmsDb;
         public final boolean nearFull;
         public final long timeMs;
+        public final byte[] noteDb = new byte[128];
         public final float[] spectrum = new float[Spectrum.BANDS];
         // Summed squared FFT magnitudes per band. Never average display peaks for energy ratios.
         public final float[] bandPower = new float[Spectrum.BANDS];
@@ -48,6 +52,7 @@ public final class VoiceAnalysis {
     public Frame analyzeWindow(short[] data, int length, long endTimeMs) {
         head = filled = subtotal = count = hotRun = 0;
         samples = warnUntil = 0;
+        lastHz = lowerCandidate = 0;
         spectrum.reset();
         return analyze(data, length, endTimeMs);
     }
@@ -82,9 +87,16 @@ public final class VoiceAnalysis {
             }
         }
         double rms = Math.sqrt(sum / length);
+        spectrum.transform(data, length);
+        if (rms < 46 || endTimeMs <= lastVoicedMs || endTimeMs - lastVoicedMs > 75) lastHz = 0;
         double f = filled == size && rms >= 46 ? estimate() : 0;
+        if (f > 0) {
+            lastHz = f;
+            lastVoicedMs = endTimeMs;
+        }
         Frame result = new Frame(f, max, rms, samples < warnUntil, endTimeMs);
-        spectrum.analyze(data, length, f, result.spectrum, result.bandPower, result.harmonics);
+        spectrum.noteLevels(result.noteDb);
+        spectrum.measure(f, result.spectrum, result.bandPower, result.harmonics);
         return result;
     }
 
@@ -107,7 +119,7 @@ public final class VoiceAnalysis {
                 break;
             }
         }
-        if (best == 0) return 0;
+        if (best == 0) return trackSlide(0, 1);
         // A weak fundamental under a strong second harmonic can produce a half-period dip.
         // Compare interpolated minima to avoid halving a pure high note on rounding error.
         double first = minimum(best);
@@ -120,7 +132,43 @@ public final class VoiceAnalysis {
             }
         }
         double freq = analysisRate / (best + offset(best));
-        return freq >= 60 && freq <= 1250 ? freq : 0;
+        return trackSlide(freq >= 60 && freq <= 1250 ? freq : 0, minimum(best));
+    }
+
+    // A glide can weaken the first YIN trough while a double/triple period
+    // passes the normal threshold. Require both a local trough and a spectral
+    // peak near the preceding pitch. Never manufacture a pitch from history.
+    private double trackSlide(double detected, double error) {
+        // A very clean period or a sustained lower note may be a real octave
+        // change, even if its second harmonic is louder than its fundamental.
+        if (lastHz == 0 || detected >= lastHz * .8 || error < .001) {
+            lowerCandidate = 0;
+            return detected;
+        }
+        if (detected == 0 || error > .02) {
+            lowerCandidate = 0;
+        } else if (Math.abs(detected - lowerCandidate) > detected * .025) {
+            lowerCandidate = detected;
+            lowerSince = samples;
+        } else if (samples - lowerSince >= rate / 10) {
+            return detected;
+        }
+        double peak = spectrum.dominantHz();
+        if (peak < lastHz * .85 || peak > lastHz * 1.18) return detected;
+        // The YIN interval and the FFT window have different centers. Allow
+        // extra separation on a fast slide only when the normal pass missed.
+        double tolerance = Math.max(12, peak * (detected == 0 ? .12 : .045));
+        int start = Math.max(minLag, (int) (analysisRate / (peak + tolerance)));
+        int end = Math.min(maxLag, (int) Math.ceil(analysisRate / (peak - tolerance)));
+        for (int i = start; i <= end; i++) {
+            if (yin[i] > yin[i - 1] || yin[i] >= yin[i + 1] || minimum(i) > .60) continue;
+            double candidate = analysisRate / (i + offset(i));
+            if (candidate < lastHz * .86 || candidate > lastHz * 1.16) continue;
+            if (minimum(i) > .32 && Math.abs(candidate - peak) > peak * .025) continue;
+            if (candidate >= 60 && candidate <= 1250 && Math.abs(candidate - peak) <= tolerance)
+                return candidate;
+        }
+        return detected;
     }
 
     private double offset(int i) {

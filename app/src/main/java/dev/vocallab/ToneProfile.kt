@@ -6,7 +6,9 @@ import kotlin.math.*
 internal data class SpectrumOptions(
     val ceiling: Int = 5000,
     val gain: Int = 0,
-    val averageMs: Int = 200
+    val averageMs: Int = 200,
+    val pitchBackdrop: Boolean = false,
+    val pitchScale: PitchScale = PitchScale.PRACTICE
 ) {
     init {
         require(ceiling in 3000..8000 && ceiling%500==0)

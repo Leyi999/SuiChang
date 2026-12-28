@@ -9,6 +9,7 @@ final class Spectrum {
     private final int size, rate;
     private final short[] pcm;
     private final int[] reversed;
+    private final double[] noteBins = new double[128];
     private final double[] real, imaginary, cosine, sine, window, power;
     private int next;
 
@@ -23,6 +24,8 @@ final class Spectrum {
         cosine = new double[size / 2];
         sine = new double[size / 2];
         power = new double[size / 2 + 1];
+        for (int n = 0; n < noteBins.length; n++)
+            noteBins[n] = 440 * Math.pow(2, (n - 69) / 12.0) * size / rate;
         int shift = Integer.numberOfLeadingZeros(size) + 1;
         for (int i = 0; i < size; i++) {
             reversed[i] = Integer.reverse(i) >>> shift;
@@ -40,7 +43,7 @@ final class Spectrum {
         next = 0;
     }
 
-    void analyze(short[] samples, int count, double hz, float[] bands, float[] bandPower, float[] harmonics) {
+    void transform(short[] samples, int count) {
         for (int i = Math.max(0, count - size); i < count; i++) {
             pcm[next] = samples[i];
             next = (next + 1) & (size - 1);
@@ -66,12 +69,50 @@ final class Spectrum {
                 }
             }
         }
+        for (int i = 1; i < power.length; i++) {
+            power[i] = real[i] * real[i] + imaginary[i] * imaginary[i];
+        }
+    }
+
+    /** A narrow measured peak can corroborate an ambiguous period during a slide. */
+    double dominantHz() {
+        double total = 0;
+        int peak = 1;
+        for (int i = 1; i < power.length; i++) {
+            total += power[i];
+            if (power[i] > power[peak]) peak = i;
+        }
+        if (peak < 2 || peak >= power.length - 1 || total < 1e-10) return 0;
+        double a = power[peak - 1], b = power[peak], c = power[peak + 1];
+        if (a + b + c < total * .4 || 2 * b <= a + c) return 0;
+        return (peak + .5 * (c - a) / (2 * b - a - c)) * rate / size;
+    }
+
+    // Resample the measured FFT onto the piano scale before grouping into 50 Hz bins.
+    // These are display levels; a bright band need not be a sung fundamental.
+    void noteLevels(byte[] levels) {
+        for (int n = 0; n < levels.length; n++) {
+            double bin = noteBins[n];
+            int k = (int) bin;
+            if (k < 1 || k >= power.length - 1) {
+                levels[n] = -120;
+                continue;
+            }
+            double p = power[k] + (power[k + 1] - power[k]) * (bin - k);
+            // Preserve peaks between note centers when a semitone spans several bins.
+            int end = Math.min(power.length - 1, (int) (bin * 1.029302));
+            for (int i = (int) Math.ceil(bin / 1.029302); i <= end; i++)
+                p = Math.max(p, power[i]);
+            levels[n] = (byte) Math.min(0, Math.round(db(p)));
+        }
+    }
+
+    void measure(double hz, float[] bands, float[] bandPower, float[] harmonics) {
         Arrays.fill(bands, -120f);
         Arrays.fill(bandPower, 0f);
         Arrays.fill(harmonics, -120f);
         double step = rate / (double) size;
         for (int i = 1; i < power.length; i++) {
-            power[i] = real[i] * real[i] + imaginary[i] * imaginary[i];
             int band = (int) (i * step / HZ_PER_BAND);
             if (band < bands.length) {
                 bands[band] = Math.max(bands[band], db(power[i]));

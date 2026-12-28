@@ -58,37 +58,28 @@ internal class PracticeVideoChart(
             paint.textAlign = if (right) Paint.Align.RIGHT else Paint.Align.LEFT
             canvas.drawText(value,x,y,paint)
         }
-        text("随唱",64f,111f,62f,INK,bold=true)
-        text("练习回放",218f,109f,37f,SILVER)
-        text(time(f.timeMs)+"  /  "+end,1016f,108f,40f,INK,true)
+        text("随唱",46f,86f,53f,INK,bold=true)
+        text("练习回放",185f,82f,35f,SILVER)
+        text(time(f.timeMs)+"  /  "+end,1034f,82f,38f,INK,true)
         paint.color = SURFACE
-        canvas.drawRoundRect(64f,158f,1016f,168f,5f,5f,paint)
+        canvas.drawRect(46f,121f,1034f,128f,paint)
         paint.color = RED
         val fraction = (f.timeMs.toFloat()/maxOf(duration,1L)).coerceIn(0f,1f)
-        canvas.drawRoundRect(64f,158f,64f+952f*fraction,168f,5f,5f,paint)
+        canvas.drawRect(46f,121f,46f+988f*fraction,128f,paint)
 
-        text(if (midi < 0) "—" else VoiceAnalysis.note(midi),58f,390f,184f,BRIGHT,bold=true)
+        text(if (midi < 0) "—" else VoiceAnalysis.note(midi),40f,286f,143f,BRIGHT)
         val freq = if (midi < 0) "— Hz" else String.format(Locale.ROOT,"%.1f Hz",f.hz)
         val cents = if (midi < 0) "— 音分" else String.format(Locale.ROOT,"%+d 音分",VoiceAnalysis.cents(f.hz))
-        text(freq,1016f,304f,72f,INK,true,true)
-        text(cents,1016f,380f,47f,SILVER,true)
+        text(freq,1034f,224f,60f,INK,true)
+        text(cents,1034f,286f,41f,SILVER,true)
 
-        paint.color = PANEL
-        canvas.drawRoundRect(38f,464f,1042f,1748f,18f,18f,paint)
-        text("音高",81f,555f,44f,INK,bold=true)
-        text("A4 = 440 Hz",999f,552f,37f,SILVER,true)
         canvas.save()
-        canvas.translate(81f,590f)
-        trace.draw(canvas,918f,1024f,3.7f)
+        canvas.translate(0f,307f)
+        trace.draw(canvas,1080f,1390f,3f)
         canvas.restore()
-        text("峰值  "+db(f.peakDb)+" dBFS",81f,1692f,39f,if (f.nearFull) ALERT else INK)
-        text("RMS  "+db(f.rmsDb)+" dBFS",999f,1692f,39f,SILVER,true)
-        if (waterfall) {
-            text("声谱  ·  0–${khz(options.ceiling)} kHz",68f,1850f,37f,BRIGHT)
-            text("颜色越亮，能量越强",1012f,1850f,37f,SILVER,true)
-        } else {
-            text("频峰  ·  0–${khz(options.ceiling)} kHz",68f,1850f,37f,SILVER)
-            text("H  谐波",1012f,1850f,37f,SILVER,true)
-        }
+        text("峰值  "+db(f.peakDb)+" dBFS",46f,1770f,36f,if (f.nearFull) ALERT else INK)
+        text("RMS  "+db(f.rmsDb)+" dBFS",1034f,1770f,36f,SILVER,true)
+        text((if (waterfall) "声谱" else "频峰")+"  ·  0–${khz(options.ceiling)} kHz",46f,1850f,35f,SILVER)
+        text(if (waterfall) "颜色越亮，能量越强" else "H  谐波",1034f,1850f,35f,SILVER,true)
     }
 }
