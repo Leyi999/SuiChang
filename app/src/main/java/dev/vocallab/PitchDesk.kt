@@ -31,8 +31,6 @@ internal class PitchDesk(context: Context) : View(context) {
     private val bold = Typeface.create("sans-serif", Typeface.BOLD)
     private val names = Array(128) { VoiceAnalysis.note(it) }
     private val trace = Path()
-    private val area = Path()
-    private val wave = Path()
     private val live = ArrayDeque<VoiceAnalysis.Frame>()
     private var review = emptyList<VoiceAnalysis.Frame>()
     private var now = 0L
@@ -60,7 +58,39 @@ internal class PitchDesk(context: Context) : View(context) {
     private var initX = 0f
     private var initY = 0f
     var seek: ((Long)->Unit)? = null
-    private val spectrogram=Spectrogram()
+    private val plot = FrequencyPlot()
+    var options = SpectrumOptions(prefs.getInt("ceiling",5000),prefs.getInt("gain",0),prefs.getInt("average",200))
+        private set
+    var openOptions: (() -> Unit)? = null
+    private var profile: ToneProfile? = null
+    private var reference: ToneProfile? = null
+    private var referenceTime=0L
+    private var referenceAverage=0
+    private var analysis=false
+    private var analysisScroll=0f
+    private var previousScroll=0f
+    private var actionY=0f
+    private var probe=false
+    private var probeX=0f
+    private var probeY=0f
+    private val frames:List<VoiceAnalysis.Frame> get() = if(input) live else review
+
+    fun configure(value:SpectrumOptions) {
+        options=value
+        prefs.edit().putInt("ceiling",value.ceiling).putInt("gain",value.gain)
+            .putInt("average",value.averageMs).apply()
+        updateProfile()
+        invalidate()
+    }
+
+    private fun updateProfile() {
+        profile=if(active==null) null else ToneProfile.at(frames,position(frames,now),options.averageMs,analysis)
+    }
+
+    private fun position(list:List<VoiceAnalysis.Frame>,ms:Long):Int {
+        val index=list.binarySearchBy(ms) { it.timeMs }
+        return if(index>=0) index else (-index-2).coerceAtLeast(0)
+    }
 
     fun reset(recording: Boolean = false) {
         live.clear()
@@ -72,11 +102,14 @@ internal class PitchDesk(context: Context) : View(context) {
         pinned = false
         center = 60f
         active = null
+        profile=null
+        probe=false
         invalidate()
     }
 
     private fun follow(f: VoiceAnalysis.Frame?) {
         active = f
+        updateProfile()
         if (pinned || f == null || f.hz <= 0) return
         val value = VoiceAnalysis.midi(f.hz).toFloat()
         if (!centered) {
@@ -101,9 +134,7 @@ internal class PitchDesk(context: Context) : View(context) {
         review = window.frames
         now = window.cursorMs
         total = window.duration
-        val index = review.binarySearchBy(now) { it.timeMs }
-        val at = if (index >= 0) index else (-index-1).coerceAtMost(review.lastIndex)
-        follow(review.getOrNull(at))
+        follow(review.getOrNull(position(review,now)))
         postInvalidateOnAnimation()
     }
 
@@ -131,22 +162,18 @@ internal class PitchDesk(context: Context) : View(context) {
         c.save()
         c.scale(d,d)
         c.drawColor(DESK)
-        val readout = when { h<280 -> 0f; h<400 -> 49f; else -> 63f }
-        rulerH=readout
-        if (readout>0) drawReadout(c,w,readout)
-        val chartSpace=h-readout
         split = when {
             focus==1 -> h
-            focus==2 -> readout
-            chartSpace<244 -> readout + chartSpace*.56f
-            else -> readout+(chartSpace*ratio).coerceIn(138f,chartSpace-104f)
+            focus==2 -> 0f
+            h<248 -> h*.49f
+            else -> (h*ratio).coerceIn(124f,h-124f)
         }
         val left=34f
         val right=w-34f
         visibleWidth=right-left
         scaleX=visibleWidth/(seconds*1000)
-        cursorX=left + visibleWidth * (if(input) .82f else .5f)
-        if (focus!=2) drawPitch(c,w,readout,split,left,right)
+        cursorX=left + visibleWidth * (if(input) .66f else .5f)
+        if (focus!=2) drawPitch(c,w,0f,split,left,right)
         if (focus!=1) drawFrequency(c,w,split,h)
         if (focus==0) {
             fill(c,w/2-14,split-1.5f,w/2+14,split+1.5f,0xff5c6c7e.toInt(),2f)
@@ -154,36 +181,29 @@ internal class PitchDesk(context: Context) : View(context) {
         c.restore()
     }
 
-    private fun drawReadout(c:Canvas,w:Float,h:Float) {
-        val f=active
-        val valid=f!=null && f.hz>0
-        val note=if (valid) names[VoiceAnalysis.midi(f!!.hz).roundToInt()] else "—"
-        val cents=if(valid) VoiceAnalysis.cents(f!!.hz) else 0
-        val mid=h*.5f
-        val compact=w<350
-        text(c,note,14f,mid+13,if(note.length>2) 31f else 39f,SEA,face=bold)
-        val x=if(compact) 79f else 89f
-        text(c,if(valid) decimal(f!!.hz)+" Hz" else "— Hz",x,mid-2,14f,INK)
-        text(c,if(valid) (if(cents>0) "+" else "")+cents+" 音分" else "— 音分",x,mid+15,12f,
-            if (!valid) SUBTLE else if (abs(cents)<=10) SEA else SUN)
-        val left=if(compact) 161f else 181f
-        val right=w-18
-        val half=(right-left)/2
-        val center=left+half
-        if (half<25) return
-        for(i in -10..10) {
-            val xx=center+half*i/10
-            val bar=when { i==0 -> 9f; i%5==0 -> 6f; else -> 3f }
-            line(c,xx,mid-6-bar,xx,mid-6+bar,if(i==0)SEA else 0xff56687f.toInt(),if(i==0) 2f else 1.2f)
-        }
-        if (valid) {
-            val xx=center+half*cents/50
-            dot(c,xx,mid-6,8f,0x305be3bc)
-            dot(c,xx,mid-6,4.3f,if(abs(cents)<=10)SEA else SUN)
-        }
-        text(c,"偏低",left-4,mid+16,10f,SUBTLE)
-        text(c,"准",center,mid+16,10f,SEA,Paint.Align.CENTER)
-        text(c,"偏高",right+4,mid+16,10f,SUBTLE,Paint.Align.RIGHT)
+    private fun drawNote(c:Canvas, midi:Int, y:Float, top:Float, bottom:Float, right:Float) {
+        if(y !in top..bottom) return
+        val name=names[midi]
+        val x=cursorX+12
+        p.typeface=bold
+        p.textSize=40f
+        val size=minOf(40f,40f*(right-x-3)/p.measureText(name),(bottom-top)*.42f)
+        if (size<12) return
+        // A live note uses the empty area ahead of the trace. In review, leave room for the next note.
+        val baseline=(y+size*.34f + if(input) 0f else if(y>top+size*1.25f) -.77f*size else .77f*size)
+            .coerceIn(top+size*.85f,bottom-size*.18f)
+        p.strokeWidth=3.5f
+        p.style=Paint.Style.STROKE
+        text(c,name,x,baseline,size,0xe808111e.toInt(),face=bold)
+        p.style=Paint.Style.FILL
+        text(c,name,x,baseline,size,Color.WHITE,face=bold)
+    }
+
+    private fun tip(c:Canvas,w:Float,y:Float,value:String) {
+        p.textSize=12f; p.typeface=medium
+        val half=p.measureText(value)*.5f+10
+        fill(c,w/2-half,y,w/2+half,y+25,0xf22a4055.toInt(),8f)
+        text(c,value,w/2,y+17,12f,INK,Paint.Align.CENTER)
     }
 
     private fun drawPitch(c: Canvas,w:Float,y:Float,b:Float,left:Float,right:Float) {
@@ -271,138 +291,238 @@ internal class PitchDesk(context: Context) : View(context) {
         line(c,cursorX,top,cursorX,bottom,0xcaffc889.toInt(),1.1f)
         if(pitch!=null) {
             val cy=mid-(pitch-center)*step
+            drawNote(c,pitch.roundToInt(),cy,top,bottom,right)
             dot(c,cursorX,cy,9f,0x4646e0bd); dot(c,cursorX,cy,4.7f,INK); dot(c,cursorX,cy,3.2f,SEA)
         }
         c.restore()
+        if (probe && initY<split) {
+            val hz=active?.hz ?: 0.0
+            val info=if(hz>0) {
+                val cents=VoiceAnalysis.cents(hz)
+                decimal(hz)+" Hz    "+(if(cents>0) "+" else "")+cents+" 音分"
+            } else "未检测到稳定音高"
+            tip(c,w,top+6,info)
+        }
         fill(c,cursorX-26,y+3,cursorX+26,top-3,0xff3e3431.toInt(),6f)
         text(c,clock(now)+"."+(now/100%10),cursorX,y+16,11f,SUN,centered)
     }
 
-    private var rulerH = 63f
     private var target = 0
-    private var pathShader: Shader? = null
-    private var shaderY = 0f
-    private var shaderB = 0f
+    private fun tabSize(w:Float)=minOf(48f,(w-121f)/3f)
     private fun drawFrequency(c:Canvas,w:Float,y:Float,h:Float) {
-        val left=34f
-        val right=w-14
-        val top=y+36
-        val b=h-21
-        val span=right-left
-        if (b<=top+10) return
+        val l=34f
+        val top=y+43
+        val b=h-24
+        val slot=tabSize(w)
         fill(c,0f,y,w,h,DESK)
         line(c,0f,y,w,y,ACCENT)
-        text(c,"频谱",14f,y+23,13f,INK)
-        val anchor=right-40
-        for(i in 0..1) {
-            val on=waterfall==(i==1)
-            val x=anchor-90+45*i
-            fill(c,x,y+7,x+44,y+29,if(on)0xff22413f.toInt() else PIANO,6f)
-            text(c,if(i==0)"频峰" else "声谱",x+22,y+22,11f,if(on)SEA else SUBTLE,Paint.Align.CENTER)
+        if(analysis) {
+            drawAnalysis(c,w,h)
+            fill(c,0f,y,w,y+40,DESK)
         }
-        text(c,if(focus==2)"还原" else "全屏",right,y+22,11f,SEA,Paint.Align.RIGHT)
-        val data=active
-        val rms=data?.rmsDb ?: -120.0
-        if (w>=326) text(c,if (rms<=-119) "−∞ dBFS" else db(rms)+" dBFS",
-            55f,y+23,11f,if(data?.nearFull==true)RED else SUBTLE)
-        fill(c,left,top,right,b,DARK,3f)
-        val range=b-top
+        val selected=when { analysis -> 2; waterfall -> 0; else -> 1 }
+        fill(c,8f,y+7,8+3*slot,y+35,PIANO,9f)
+        for(i in 0..2) {
+            val x=8+slot*i
+            if(selected==i) fill(c,x,y+7,x+slot,y+35,0xff20433f.toInt(),8f)
+            text(c,when(i){0->"声谱";1->"频峰";else->"分析"},x+slot/2,y+25,12f,
+                if(selected==i)SEA else SUBTLE,Paint.Align.CENTER)
+        }
+        if(reference!=null) dot(c,3*slot+2,y+13,2.6f,SUN)
+        text(c,khz(options.ceiling)+" kHz  ▾",w-82,y+25,12f,INK,Paint.Align.CENTER)
+        text(c,if(focus==2)"还原" else "全屏",w-13,y+25,12f,SEA,Paint.Align.RIGHT)
+        if(analysis || b<=top+8) return
+        val r=if(waterfall) w-34f else w-14
         if(waterfall) {
-            // The waterfall uses the pitch trace's time axis with the same cursor.
-            val edge=w-34f
-            val start=now-((cursorX-left)/scaleX).roundToLong()
+            val start=now-((cursorX-l)/scaleX).roundToLong()
             val columns=(seconds*40).roundToInt().coerceIn(2,480)
-            spectrogram.draw(c,if(input) live else review,start,40,columns,left,top,edge,b)
-            val n=if(range>104) 4 else 2
-            for (i in 0..n) {
-                val yy=b-range*i/n
-                text(c,if(i==0)"0" else "${i*8/n}k",left-6,yy+4,10f,SUBTLE,Paint.Align.RIGHT)
-                line(c,left,yy,edge,yy,0x205c6c85)
-            }
+            plot.waterfall(c,frames,start,40,columns,l,top,r,b,options)
             line(c,cursorX,top,cursorX,b,SUN,1f)
-            text(c,"频率 / Hz",left,b+15,10f,SUBTLE)
-            text(c,"弱",edge-112,b+15,10f,SUBTLE)
-            for(i in 0..80) fill(c,edge-95+i,b+8,edge-94+i,b+13,spectrogram.colors[10+i])
-            text(c,"强",edge,b+15,10f,SUBTLE,Paint.Align.RIGHT)
-            return
+            plot.legend(c,r,b)
+            text(c,"2–4 kHz",l,b+17,10f,SEA)
+            val v=profile?.takeIf { it.voiced && it.second.isFinite() }
+            text(c,if (v==null) "—" else percent(v.second),l+49,b+17,11f,INK)
+        } else {
+            plot.peaks(c,active,profile,options,l,top,r,b)
+            if(w>316) text(c,"包络",8+slot*3+13,y+25,10f,SEA)
         }
-        fun dbY(level:Float)=top-level.coerceIn(-84f,0f)/84f*range
-        // Expand the lowest two octaves of the visible kHz range to separate low partials.
-        fun fx(hz:Float) = left + span * when {
-            hz<1000 -> hz*.00033f
-            hz<4000 -> .33f+(hz-1000)*.00013f
-            else -> .72f+(hz-4000)*.00007f
-        }
-        for (db in if(range<100) listOf(0,-42,-84) else listOf(0,-21,-42,-63,-84)) {
-            val yy=dbY(db.toFloat())
-            text(c,db.toString(),left-6,yy+4,10f,SUBTLE,Paint.Align.RIGHT)
-            line(c,left,yy,right,yy,GRID)
-        }
-        for(hz in intArrayOf(0,500,1000,2000,4000,6000,8000)) {
-            val x=fx(hz.toFloat())
-            val label=when { hz==0 -> "0 Hz"; hz<1000->"$hz"; else -> "${hz/1000}k" }
-            line(c,x,top,x,b,GRID)
-            text(c,label,x,b+15,10f,SUBTLE,when(hz){0->Paint.Align.LEFT;8000->Paint.Align.RIGHT;else->Paint.Align.CENTER})
-        }
-        if(data==null) return
-        var lastLabel=0f
-        wave.reset()
-        for(i in data.spectrum.indices) {
-            val x=fx((i+.5f)*50)
-            val yy=dbY(data.spectrum[i])
-            if(i==0) wave.moveTo(x,yy) else wave.lineTo(x,yy)
-        }
-        area.set(wave)
-        area.lineTo(right,b); area.lineTo(left,b); area.close()
-        if(top!=shaderY || b!=shaderB || pathShader==null) {
-            shaderY=top; shaderB=b
-            pathShader=LinearGradient(0f,top,0f,b,0xab54e4d1.toInt(),0x16549bff,Shader.TileMode.CLAMP)
-        }
-        p.color=INK; p.shader=pathShader; c.drawPath(area,p); p.shader=null
-        p.style=Paint.Style.STROKE; p.color=0xff80d7fa.toInt(); p.strokeWidth=1.5f
-        c.drawPath(wave,p); p.style=Paint.Style.FILL
-        for(i in data.harmonics.indices) {
-            val db=data.harmonics[i]
-            val hz=data.hz.toFloat()*(i+1)
-            if(db < -72 || hz>8000 || hz<=0) continue
-            val x=fx(hz)
-            val yy=dbY(db)
-            val color=if(i==0) SEA else SUN
-            line(c,x,yy,x,b,if(i==0)0x9955e6c0.toInt() else 0x65ffc889)
-            dot(c,x,yy,if(i==0)3.2f else 2.3f,color)
-            if(x-lastLabel>20 || (i%2==1 && x-lastLabel>14)) {
-                text(c,"H${i+1}",x,maxOf(top+9,yy-6),10f,color,Paint.Align.CENTER)
-                lastLabel=x
+        if(probe && initY>y+38) {
+            val fx=probeX.coerceIn(l,r)
+            val fy=probeY.coerceIn(top,b)
+            val ratio=if(waterfall) (b-fy)/(b-top) else (fx-l)/(r-l)
+            val bin=(ratio*options.bins).toInt().coerceIn(0,options.bins-1)
+            val level=if(waterfall) {
+                val ms=now+((fx-cursorX)/scaleX).roundToLong()
+                val f=frames.getOrNull(position(frames,ms))
+                line(c,l,fy,r,fy,INK,1f)
+                line(c,fx,top,fx,b,INK,1f)
+                if(f!=null && abs(f.timeMs-ms)<30) f.spectrum[bin] else null
+            } else {
+                line(c,fx,top,fx,b,INK,1f)
+                profile?.peaks?.get(bin)
             }
+            val volume=if(level==null || level<=-119f) "—" else decimal(level.toDouble())+" dBFS"
+            tip(c,w,if(fy>(top+b)/2) top+3 else b-28,"${bin*50}–${bin*50+50} Hz    $volume")
         }
+    }
+
+    private fun percent(value: Double):String=when {
+        !value.isFinite() -> "—"
+        value<.01 -> "<0.01%"
+        value<1 -> String.format(java.util.Locale.ROOT,"%.2f%%",value)
+        else -> decimal(value)+"%"
+    }
+
+    private fun measureHeight(h:Float)=h.coerceAtLeast(488f)
+
+    private fun drawAnalysis(c:Canvas,w:Float,h:Float) {
+        val panel=measureHeight(h)
+        val t=80f
+        val b=(panel*.39f).coerceIn(174f,panel-310f)
+        val row=(panel-b-137f)/9
+        val a=reference
+        val current=profile?.takeIf { it.voiced }
+        val middle=Paint.Align.CENTER
+        val end=Paint.Align.RIGHT
+        val xA=w*.62f
+        val xB=w-17
+        c.save()
+        c.clipRect(0f,40f,w,h)
+        analysisScroll=analysisScroll.coerceIn(0f,panel-h)
+        c.translate(0f,-analysisScroll)
+        text(c,"频谱包络",14f,63f,14f,INK,face=bold)
+        text(c,"峰值对齐 · 相对 dB",w-14,63f,11f,SUBTLE,end)
+        plot.peaks(c,active,current,options,34f,t,w-16,b,true,a)
+        val yy=b+28
+        actionY=yy-analysisScroll
+        fill(c,12f,yy,w*.51f-4,yy+36,if(current==null) PIANO else 0xff45382e.toInt(),10f)
+        text(c,if(a==null)"设为 A" else "更新 A",w*.255f+4,yy+23,13f,
+            if(current==null) SUBTLE else SUN,middle)
+        fill(c,w*.51f+4,yy,w-12,yy+36,PIANO,10f)
+        text(c,"清除 A",w*.755f-4,yy+23,13f,if(a==null)SUBTLE else INK,middle)
+        val start=yy+59
+        text(c,if(options.averageMs==0)"单帧" else "${options.averageMs} ms 平均",16f,start,11f,SUBTLE)
+        fun stamp(ms:Long)=clock(ms)+"."+(ms/100%10)
+        text(c,if(a==null)"A  参考" else "A  "+stamp(referenceTime),xA,start,12f,SUN,end)
+        text(c,"B  "+stamp(now),xB,start,12f,SEA,end)
+        fun metric(i:Int,name:String,format:(ToneProfile)->String) {
+            val pos=start+row*(i+1)
+            line(c,16f,pos-row*.69f,w-16,pos-row*.69f,GRID)
+            text(c,name,16f,pos,12f,MUTED)
+            text(c,if(a==null)"—" else format(a),xA,pos,12.5f,if(a==null) SUBTLE else SUN,end)
+            text(c,if(current==null)"—" else format(current),xB,pos,12.5f,if(current==null) SUBTLE else SEA,end)
+        }
+        fun number(v:Double,unit:String)=if(v.isFinite()) decimal(v)+unit else "—"
+        metric(0,"音高") { names[VoiceAnalysis.midi(it.pitch).roundToInt()]+"  "+it.pitch.roundToInt()+" Hz" }
+        metric(1,"1–3 kHz 占比") { percent(it.first) }
+        metric(2,"2–4 kHz 占比") { percent(it.second) }
+        metric(3,"高低频比 · 2k 分界") { number(it.balance," dB") }
+        metric(4,"频谱倾斜度") { number(it.tilt," dB/oct") }
+        for(i in 0..2) metric(5+i,"F${i+1} 估计") { v ->
+            v.formants?.hz?.get(i)?.let { "$it Hz" } ?: "—"
+        }
+        metric(8,"共振峰可信度") {
+            when(it.formants?.stable) { true->"较稳定";false->"仅供参考";null->"不足" }
+        }
+        text(c,if(a==null)"选择有声片段设为 A，拖动回听或再唱一遍对比。"
+            else "A 仅在本次练习中保留。B 跟随当前人声。",w*.5f,panel-26,11f,MUTED,middle)
+        if (a!=null && referenceAverage!=options.averageMs) {
+            text(c,"A 使用 ${referenceAverage} ms，B 使用 ${options.averageMs} ms。可重新设定 A。",w*.5f,panel-9,10.5f,SUN,middle)
+        } else text(c,"建议同音高、同元音、相近响度下比较。",w*.5f,panel-9,10.5f,SUBTLE,middle)
+        c.restore()
     }
 
     private val pinch = ScaleGestureDetector(context,object: ScaleGestureDetector.SimpleOnScaleGestureListener(){
         override fun onScaleBegin(detector:ScaleGestureDetector):Boolean {
             lastPinch=true
-            target=if (detector.currentSpanX>detector.currentSpanY) 1 else 2
+            probe=false
+            target=when {
+                analysis -> 0
+                initY>split && (!waterfall || detector.currentSpanY>detector.currentSpanX) -> 3
+                detector.currentSpanX>detector.currentSpanY -> 1
+                else -> 2
+            }
+            scaleLimit=options.ceiling.toFloat()
             return true
         }
         override fun onScale(detector:ScaleGestureDetector):Boolean {
-            if (target==1) seconds=(seconds/detector.scaleFactor).coerceIn(2f,12f)
-            else rows=(rows/detector.scaleFactor).coerceIn(10f,42f)
+            when(target) {
+                1 -> seconds=(seconds/detector.scaleFactor).coerceIn(2f,12f)
+                2 -> rows=(rows/detector.scaleFactor).coerceIn(10f,42f)
+                3 -> {
+                    scaleLimit=(scaleLimit/detector.scaleFactor).coerceIn(3000f,8000f)
+                    options=options.copy(ceiling=(scaleLimit/500).roundToInt()*500)
+                }
+            }
+            invalidate()
+            return true
+        }
+        override fun onScaleEnd(detector:ScaleGestureDetector) {
+            if(target==3) configure(options)
+        }
+    })
+    private var scaleLimit=5000f
+    private val taps=GestureDetector(context,object: GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e:MotionEvent) = true
+        override fun onLongPress(e:MotionEvent) {
+            if(analysis || lastPinch || moveMode!=0 || (initY<split && initY<25) ||
+                (initY>=split && initY<split+40)) return
+            probe=true
+            probeX=initX; probeY=initY
+            if (!input && initY<split) seekFrom(initX)
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+        }
+        override fun onDoubleTap(e:MotionEvent):Boolean {
+            if (analysis || e.y/d<25 || e.y/d in (split-8)..(split+40)) return false
+            moveMode=4
+            if (e.y/d>split) configure(options.copy(ceiling=5000))
+            else {
+                centered=false; pinned=false; rows=24f; seconds=6f; ratio=.59f
+                follow(active)
+            }
             invalidate()
             return true
         }
     })
-    private val taps=GestureDetector(context,object: GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e:MotionEvent) = true
-        override fun onDoubleTap(e:MotionEvent):Boolean {
-            if (abs(e.y/d-split)<16 || e.y/d<rulerH+25) return false
-            centered=false; pinned=false; rows=24f; seconds=6f; ratio=.59f
-            follow(active); invalidate()
-            return true
-        }
-    })
+
+    private fun seekFrom(x:Float) {
+        if(!input && total>0 && scaleX>0)
+            seek?.invoke((fromMs+((x-cursorX)/scaleX).roundToLong()).coerceIn(0L,total))
+    }
 
     override fun performClick():Boolean {
         super.performClick()
         return true
+    }
+
+    private fun selectTab(i:Int) {
+        if(i==2) {
+            analysis=true
+            analysisScroll=0f
+            focus=2
+        } else {
+            if(analysis) focus=0
+            analysis=false
+            waterfall=i==0
+        }
+        updateProfile()
+    }
+
+    private fun tap(x:Float,y:Float,w:Float) {
+        when {
+            focus!=2 && y<32 && x>w-50 -> focus=if(focus==1)0 else 1
+            focus!=1 && y in split..(split+40) -> when {
+                x>w-49 -> { focus=if(focus==2)0 else 2; analysis=false }
+                x>w-123 -> openOptions?.invoke()
+                x<8+3*tabSize(w) -> selectTab(((x-8)/tabSize(w)).toInt().coerceIn(0,2))
+            }
+            analysis && y in actionY..(actionY+36) -> {
+                if(x>=w*.51f) reference=null
+                else profile?.takeIf { it.voiced }?.let { reference=it;referenceTime=now;referenceAverage=options.averageMs }
+            }
+            !analysis && y<split && y>24 -> seekFrom(x)
+        }
     }
 
     override fun onTouchEvent(e:MotionEvent):Boolean {
@@ -413,47 +533,53 @@ internal class PitchDesk(context: Context) : View(context) {
         if (e.actionMasked==MotionEvent.ACTION_DOWN) {
             fromMs=now; fromCenter=center; initX=x; initY=y
             lastPinch=false; moveMode=0
+            previousScroll=analysisScroll
         }
         pinch.onTouchEvent(e)
         taps.onTouchEvent(e)
         if(e.actionMasked==MotionEvent.ACTION_MOVE && !lastPinch) {
             val dx=x-initX
             val dy=y-initY
+            if(probe) {
+                probeX=x;probeY=y
+                if(initY<split) seekFrom(x)
+                invalidate()
+                return true
+            }
             if(moveMode==0 && max(abs(dx),abs(dy))>5f) {
                 moveMode=when {
-                    focus==0 && abs(initY-split)<17 && abs(initX-w/2)<64 -> 1
+                    focus==0 && abs(initY-split)<14 && abs(initX-w/2)<64 -> 1
+                    analysis && abs(dy)>=abs(dx) -> 5
                     abs(dx)>abs(dy) && !input -> 2
                     initY<split && abs(dy)>=abs(dx) -> 3
-                    else->4
+                    else -> 4
                 }
             }
             when(moveMode) {
-                1 -> ratio=((y-rulerH)/(h-rulerH)).coerceIn(.28f,.76f)
+                1 -> ratio=(y/h).coerceIn(.28f,.76f)
                 2 -> if(total>0 && scaleX>0) seek?.invoke((fromMs-(dx/scaleX).roundToLong()).coerceIn(0L,total))
                 3 -> { center=(fromCenter+dy/step).coerceIn(28f,90f); pinned=true }
+                5 -> analysisScroll=(previousScroll-dy).coerceIn(0f,measureHeight(h)-h)
             }
             invalidate()
         }
         if(e.actionMasked==MotionEvent.ACTION_UP) {
-            if(moveMode==0 && !lastPinch) {
-                when {
-                    focus!=2 && y in (rulerH-4)..(rulerH+32) && x>w-50 -> focus=if(focus==1)0 else 1
-                    focus!=1 && y in split..(split+34) && x>w-49 -> focus=if(focus==2)0 else 2
-                    focus!=1 && y in split..(split+34) && x>w-147 -> waterfall=x>w-99
-                    !input && total>0 && scaleX>0 && y<split && y>rulerH+20 ->
-                        seek?.invoke((now+((x-cursorX)/scaleX).roundToLong()).coerceIn(0L,total))
-                }
+            if(moveMode==0 && !lastPinch && !probe) {
+                tap(x,y,w)
                 performClick()
             }
             prefs.edit().putFloat("ratio",ratio).putBoolean("showSpectrogram",waterfall)
                 .putFloat("rows",rows).putFloat("seconds",seconds).apply()
+        }
+        if (e.actionMasked==MotionEvent.ACTION_UP || e.actionMasked==MotionEvent.ACTION_CANCEL) {
+            probe=false
             invalidate()
         }
         return true
     }
 
     init {
-        contentDescription="人声音高与频谱。拖动查看，双指缩放，双击复位"
+        contentDescription="人声音高与频谱。拖动查看，双指缩放，长按读数，点分析进行 A/B 对比"
         isFocusable=true
     }
 }

@@ -32,6 +32,8 @@ public final class VoiceAnalysis {
         public final boolean nearFull;
         public final long timeMs;
         public final float[] spectrum = new float[Spectrum.BANDS];
+        // Summed squared FFT magnitudes per band. Never average display peaks for energy ratios.
+        public final float[] bandPower = new float[Spectrum.BANDS];
         public final float[] harmonics = new float[Spectrum.HARMONICS];
         Frame(double freq, double peak, double rms, boolean hot, long time) {
             hz = freq;
@@ -82,7 +84,7 @@ public final class VoiceAnalysis {
         double rms = Math.sqrt(sum / length);
         double f = filled == size && rms >= 46 ? estimate() : 0;
         Frame result = new Frame(f, max, rms, samples < warnUntil, endTimeMs);
-        spectrum.analyze(data, length, f, result.spectrum, result.harmonics);
+        spectrum.analyze(data, length, f, result.spectrum, result.bandPower, result.harmonics);
         return result;
     }
 

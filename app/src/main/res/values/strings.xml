@@ -2,4 +2,5 @@
     <string name="elapsed_empty">00:00</string>
     <string name="cancel_render">取消 · %1$s</string>
     <string name="render_progress">取消 · %1$s  %2$d%%</string>
+    <string name="option_value">%1$s    %2$s</string>
 </resources>

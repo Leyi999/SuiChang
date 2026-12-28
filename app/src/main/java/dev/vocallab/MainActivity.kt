@@ -179,7 +179,7 @@ class MainActivity : Activity() {
             history=key(Symbol.LIBRARY,"录音库",false) { showTakes() }
             settings=key(Symbol.SETTINGS,"练习设置",false) { showSettings() }
         }
-        monitor=PitchDesk(this).apply { seek=::seekTo }
+        monitor=PitchDesk(this).apply { seek=::seekTo; openOptions=::spectrumSettings }
         root.item(monitor,height=0,weight=1f)
         root.item(View(this).apply { setBackgroundColor(SURFACE) },height=1)
         trackInfo=root.row().apply {
@@ -256,7 +256,8 @@ class MainActivity : Activity() {
         val items=mutableListOf(
             "麦克风     ${preferred.label()}",
             "伴奏来源     ${source.title}",
-            "曲线操作与共享说明"
+            "曲线操作与共享说明",
+            "频谱设置"
         )
         if(current!=null) items.add(if(scratch.contains(current)) "本段详情" else "当前录音详情与删除")
         val builder=AlertDialog.Builder(this).setTitle("练习设置")
@@ -274,10 +275,11 @@ class MainActivity : Activity() {
                         0 -> chooseInput()
                         1 -> chooseSource()
                         2 -> showGuide()
-                        3 -> showDetails()
+                        3 -> spectrumSettings()
+                        4 -> showDetails()
                     }
                 }.apply {
-                    if(session!=null && index!=2) { isEnabled=false; alpha=.55f }
+                    if(session!=null && index !in 2..3) { isEnabled=false; alpha=.55f }
                 }
             }
             route?.let {
@@ -288,9 +290,44 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private fun spectrumSettings() {
+        val original=monitor.options
+        val panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(22),dp(8),dp(22),dp(2))
+        }
+        fun slider(title:String, start:Int, maxValue:Int, hint:(Int)->String):SeekBar {
+            val heading=panel.label("",15f,INK,true,top=12)
+            val bar=SeekBar(this)
+            bar.contentDescription=title
+            bar.max=maxValue
+            fun update(i:Int) { heading.text=getString(R.string.option_value,title,hint(i)) }
+            bar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(view:SeekBar,i:Int,user:Boolean)=update(i)
+                override fun onStartTrackingTouch(view:SeekBar) {}
+                override fun onStopTrackingTouch(view:SeekBar) {}
+            })
+            bar.progress=start
+            update(start)
+            panel.item(bar,height=dp(44))
+            return bar
+        }
+        val limit=slider("显示范围",original.ceiling/500-6,10) { "0–"+khz(3000+it*500)+" kHz" }
+        val gain=slider("声谱灵敏度",original.gain+24,48) { (if(it>24) "+" else "")+(it-24)+" dB" }
+        val average=slider("频峰和分析",original.averageMs/50,10) { if(it==0) "单帧" else "平均 ${it*50} ms" }
+        panel.label("浅绿区域标出 2–4 kHz。灵敏度只改变声谱颜色。两个频段的占比都以 0–8 kHz 总能量为基准，区间有重叠。",13f,MUTED,top=10)
+        panel.label("共振峰为估计值。高音、杂音、削波或音高变化较大时，可能无法可靠估计。",13f,MUTED,top=9)
+        AlertDialog.Builder(this).setTitle("频谱设置")
+            .setView(ScrollView(this).apply { addView(panel) })
+            .setPositiveButton("应用") { _,_ ->
+                monitor.configure(SpectrumOptions(3000+limit.progress*500,gain.progress-24,average.progress*50))
+            }.setNeutralButton("恢复默认") { _,_ -> monitor.configure(SpectrumOptions()) }
+            .setNegativeButton("取消",null).show()
+    }
+
     private fun showGuide() {
         AlertDialog.Builder(this).setTitle("练唱与回听")
-            .setMessage("点麦克风开始，停止后可以回听。点保存才会放入录音库。录音时点重置会从零继续，停止后重置会清空本段。导出会单独保存文件并打开系统分享。下一段录完或退出练习会丢弃未保存的片段。\n\n每格一个半音。上下拖动查看音区，左右拖动回听进度。双指上下捏合调整音域，左右捏合调整时间跨度。双击图表复位。\n\n拖动两图分界的短横线调整比例。频峰图标出基频 H1 和泛音 H2–H8，声谱图显示它们随时间的变化。\n\n系统伴奏会录入允许共享的媒体声音，可能包含其他播放器。随唱不读取屏幕画面。每段结束即停止录音，留在本页可以继续录下一段。结束共享、切到后台、系统撤销或空闲五分钟后需重新授权。\n\n仅录人声和本地伴奏都不需要系统共享。")
+            .setMessage("点麦克风开始，停止后可以回听。点保存才会放入录音库。录音时点重置会从零继续，停止后重置会清空本段。导出会单独保存文件并打开系统分享。下一段录完或退出练习会丢弃未保存的片段。\n\n每格一个半音。上下拖动查看音区，左右拖动回听进度。双指上下捏合调整音域，左右捏合调整时间跨度。双击图表复位。\n\n音名跟随曲线。长按音高图看频率和音分，长按声谱或频峰可读出频段与电平。拖动分隔线改变两图比例。点 kHz 调整频段、灵敏度和平均时长。\n\n分析页可将当前人声设为 A，再唱一次或拖动回听位置，对比 B。A 只保留一份临时频谱和读数，不会保存录音。高低频比为 2–8 kHz 相对 0–2 kHz 的能量比。\n\n系统伴奏会录入允许共享的媒体声音，可能包含其他播放器。随唱不读取屏幕画面。每段结束即停止录音，留在本页可以继续录下一段。结束共享、切到后台、系统撤销或空闲五分钟后需重新授权。\n\n仅录人声和本地伴奏都不需要系统共享。")
             .setPositiveButton("知道了",null).show()
     }
 
@@ -955,8 +992,9 @@ class MainActivity : Activity() {
         }
         val choice=settings(vocal)
         val waterfall=monitor.waterfall
+        val options=monitor.options
         background(if (kind==ExportKind.VIDEO) "合成视频" else "正在导出",{ update ->
-            MediaExport.render(applicationContext,vocal,kind,choice,waterfall,update)
+            MediaExport.render(applicationContext,vocal,kind,choice,waterfall,options,update)
         }) { saved ->
             val location=if(kind==ExportKind.VIDEO) "相册 · 随唱" else "${kind.folder}/随唱"
             afterResume {

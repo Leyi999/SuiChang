@@ -31,7 +31,7 @@ internal object PracticeVideo {
         Format(720,1280,30,3_000_000)
     )
 
-    fun render(vocal: File, mix: File, output: File, waterfall: Boolean = true, progress: (Int) -> Unit = {}) {
+    fun render(vocal: File, mix: File, output: File, waterfall: Boolean = true, options: SpectrumOptions = SpectrumOptions(), progress: (Int) -> Unit = {}) {
         require(output.canonicalFile != vocal.canonicalFile && output.canonicalFile != mix.canonicalFile)
         val placeholder = output.isFile && output.length() == 0L
         require(!output.exists() || placeholder) { "目标视频已存在" }
@@ -45,7 +45,7 @@ internal object PracticeVideo {
                     require(validateWav(mixIn,2) == RATE) { "视频需要 48 kHz 双声道混音" }
                     val expected = (voice.length()-44)/2 * RATE/rate
                     require(kotlin.math.abs(expected - (mixIn.length()-44)/4) <= 2) { "人声与混音时长不符" }
-                    encode(voice, rate, mixIn, tmp, waterfall, progress)
+                    encode(voice, rate, mixIn, tmp, waterfall, options, progress)
                 }
             }
             if (placeholder) {
@@ -104,7 +104,7 @@ internal object PracticeVideo {
     }
 
     private fun encode(voice: RandomAccessFile, rate: Int, mix: RandomAccessFile,
-                       tmp: File, waterfall: Boolean, progress: (Int) -> Unit) {
+                       tmp: File, waterfall: Boolean, options: SpectrumOptions, progress: (Int) -> Unit) {
         val (video,surface,fmt) = openVideo()
         var audio: MediaCodec? = null
         var image: Bitmap? = null
@@ -124,7 +124,7 @@ internal object PracticeVideo {
             val stream = Interleaver(writer)
             val bitmap = Bitmap.createBitmap(fmt.w,fmt.h,Bitmap.Config.ARGB_8888)
             image = bitmap
-            val chart = PracticeVideoChart(voice,rate,fmt.fps,waterfall)
+            val chart = PracticeVideoChart(voice,rate,fmt.fps,waterfall,options)
             val total = (mix.length() - 44) / 4
             val frames = (total * fmt.fps + RATE - 1) / RATE
             val bytes = ByteArray(4096)

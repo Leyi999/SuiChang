@@ -66,7 +66,7 @@ internal data class SharedExport(val kind: ExportKind, val uri: Uri) {
 /** Render privately, publish one complete file, then hand its read-only URI to the chooser. */
 internal object MediaExport {
     fun render(context: Context, vocal: File, kind: ExportKind, choice: MixSettings,
-               waterfall: Boolean, progress: (Int) -> Unit): SharedExport {
+               waterfall: Boolean, options: SpectrumOptions = SpectrumOptions(), progress: (Int) -> Unit): SharedExport {
         val temps = mutableListOf<File>()
         fun temp(suffix: String) = File.createTempFile("export-",suffix,context.cacheDir).also { temps.add(it) }
         try {
@@ -81,7 +81,7 @@ internal object MediaExport {
                     val mix = temp(".wav")
                     AudioMix.render(vocal,mix,choice) { progress(it/10) }
                     temp(".mp4").also { out ->
-                        PracticeVideo.render(vocal,mix,out,waterfall) { progress(10+it*80/100) }
+                        PracticeVideo.render(vocal,mix,out,waterfall,options) { progress(10+it*80/100) }
                     }
                 }
             }

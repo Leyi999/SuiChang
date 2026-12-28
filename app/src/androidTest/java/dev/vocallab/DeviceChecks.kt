@@ -111,6 +111,10 @@ class DeviceChecks : Instrumentation() {
         }
         PracticeVideo.render(vocal, mix, video) {}
         inspectVideo(video, report)
+        val peakVideo=File(dir,"peak.mp4")
+        PracticeVideo.render(vocal,mix,peakVideo,false,SpectrumOptions(8000,0,100)) {}
+        report.appendLine("8 kHz frequency plot and envelope")
+        inspectVideo(peakVideo,report)
 
         // Exercise the compressed path on this device's own AAC encoder output.
         val roundTrip = File(dir, "decoded.wav")

@@ -15,10 +15,11 @@ internal class PracticeVideoChart(
     private val voice: RandomAccessFile,
     private val rate: Int,
     private val fps: Int,
-    private val waterfall: Boolean
+    private val waterfall: Boolean,
+    private val options: SpectrumOptions
 ) {
     private val analyzer = VoiceAnalysis(rate)
-    private val trace = VocalChart(fps,waterfall)
+    private val trace = VocalChart(fps,waterfall,options)
     private val samples = ShortArray(rate / fps + 2)
     private val raw = ByteArray(samples.size * 2)
     private val pcm = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -83,11 +84,11 @@ internal class PracticeVideoChart(
         text("峰值  "+db(f.peakDb)+" dBFS",81f,1692f,39f,if (f.nearFull) CORAL else INK)
         text("RMS  "+db(f.rmsDb)+" dBFS",999f,1692f,39f,MUTED,true)
         if (waterfall) {
-            text("声谱  ·  0–8 kHz",68f,1850f,37f,MINT)
+            text("声谱  ·  0–${khz(options.ceiling)} kHz",68f,1850f,37f,MINT)
             text("颜色越亮，能量越强",1012f,1850f,37f,MUTED,true)
         } else {
-            text("●  H1 基频",68f,1850f,37f,MINT)
-            text("●  H2 – H8 泛音",1012f,1850f,37f,WARM,true)
+            text("●  频谱包络",68f,1850f,37f,MINT)
+            text("●  谐波",1012f,1850f,37f,WARM,true)
         }
     }
 }

@@ -25,18 +25,19 @@ internal class Spectrogram {
     }
 
     fun draw(c:Canvas, frames:Iterable<VoiceAnalysis.Frame>, startMs:Long, fps:Int, columns:Int,
-             left:Float, top:Float, right:Float, bottom:Float) {
-        pixels.fill(colors[0],0,columns*160)
+             left:Float, top:Float, right:Float, bottom:Float, options:SpectrumOptions) {
+        val rows=options.bins
+        pixels.fill(colors[0],0,columns*rows)
         for (frame in frames) {
             val col=((frame.timeMs-startMs)*fps/1000f).roundToInt()
             if (col !in 0 until columns) continue
-            for (i in 0..159) {
-                val t=((frame.spectrum[i]+83)*1.38f).toInt().coerceIn(0,100)
-                pixels[(159-i)*columns+col]=colors[t]
+            for (i in 0 until rows) {
+                val t=((frame.spectrum[i]+83+options.gain)*1.38f).toInt().coerceIn(0,100)
+                pixels[(rows-1-i)*columns+col]=colors[t]
             }
         }
-        image.setPixels(pixels,0,columns,0,0,columns,160)
-        src.set(0,0,columns,160)
+        image.setPixels(pixels,0,columns,0,0,columns,rows)
+        src.set(0,0,columns,rows)
         dst.set(left,top,right,bottom)
         c.drawBitmap(image,src,dst,paint)
     }

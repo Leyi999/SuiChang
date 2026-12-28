@@ -4,7 +4,7 @@ import java.util.Arrays;
 
 /** Hann-windowed, single-sided peak spectrum of the microphone only, in dBFS. */
 final class Spectrum {
-    static final int BANDS = 160, HARMONICS = 8;
+    static final int BANDS = 160, HARMONICS = 134;
     static final float HZ_PER_BAND = 50f;
     private final int size, rate;
     private final short[] pcm;
@@ -40,7 +40,7 @@ final class Spectrum {
         next = 0;
     }
 
-    void analyze(short[] samples, int count, double hz, float[] bands, float[] harmonics) {
+    void analyze(short[] samples, int count, double hz, float[] bands, float[] bandPower, float[] harmonics) {
         for (int i = Math.max(0, count - size); i < count; i++) {
             pcm[next] = samples[i];
             next = (next + 1) & (size - 1);
@@ -67,12 +67,16 @@ final class Spectrum {
             }
         }
         Arrays.fill(bands, -120f);
+        Arrays.fill(bandPower, 0f);
         Arrays.fill(harmonics, -120f);
         double step = rate / (double) size;
         for (int i = 1; i < power.length; i++) {
             power[i] = real[i] * real[i] + imaginary[i] * imaginary[i];
             int band = (int) (i * step / HZ_PER_BAND);
-            if (band < bands.length) bands[band] = Math.max(bands[band], db(power[i]));
+            if (band < bands.length) {
+                bands[band] = Math.max(bands[band], db(power[i]));
+                bandPower[band] += (float) power[i];
+            }
         }
         if (hz <= 0) return;
         // A harmonic marker needs an observed local maximum, not only a predicted multiple.
