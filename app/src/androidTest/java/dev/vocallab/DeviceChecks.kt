@@ -231,6 +231,16 @@ class DeviceChecks : Instrumentation() {
                     touch(1,20,13,2040)
                     check(desk.exportOptions.viewport==initial && position==seekBefore)
                     report.appendLine("Off-center pinch preserves pitch. Center restores visible phrase without seeking.")
+                    touch(0,128,416,2600)
+                    touch(1,128,416,2630)
+                    check(desk.waterfall && before.contentEquals(sides(2000))) { "Obsolete tab is still interactive" }
+                    touch(0,87,416,3200)
+                    touch(1,87,416,3230)
+                    check(!desk.waterfall && before.contentEquals(sides(2000)))
+                    touch(0,34,416,3800)
+                    touch(1,34,416,3830)
+                    check(desk.waterfall && before.contentEquals(sides(2000)))
+                    report.appendLine("Spectrum tabs: spectrogram and peaks only, pitch view unchanged")
                 } finally { image.recycle() }
             }
         }

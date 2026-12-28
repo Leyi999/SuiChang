@@ -63,9 +63,9 @@ internal class FrequencyPlot {
         label(c,"强",r,b+16,SUBTLE,Paint.Align.RIGHT)
     }
 
-    /** Peak trace in dBFS. Comparison curves use a separate 0 dB maximum for each snapshot. */
-    fun peaks(c:Canvas, frame:VoiceAnalysis.Frame?, profile:ToneProfile?, options:SpectrumOptions,
-              l:Float,t:Float,r:Float,b:Float, compare:Boolean=false, reference:ToneProfile?=null) {
+    /** Peak trace in dBFS. */
+    fun peaks(c:Canvas, frame:VoiceAnalysis.Frame?, values:FloatArray?, options:SpectrumOptions,
+              l:Float,t:Float,r:Float,b:Float) {
         val cap=options.ceiling
         val span=r-l
         val height=b-t
@@ -88,36 +88,26 @@ internal class FrequencyPlot {
                 label(c,axis(hz),pos,b+15,if(edge) INK else SUBTLE,when(hz){
                     0->Paint.Align.LEFT; cap->Paint.Align.RIGHT; else->Paint.Align.CENTER })
         }
-        fun trace(values:FloatArray,offset:Float,color:Int,width:Float,fill:Boolean) {
-            path.reset()
-            for(i in 0 until options.bins) {
-                val px=x((i+.5f)*50)
-                val py=y(values[i]-offset)
-                if(i==0) path.moveTo(px,py) else path.lineTo(px,py)
-            }
-            if(fill) {
-                area.set(path)
-                area.lineTo(r,b); area.lineTo(l,b); area.close()
-                if (gradient==null || lastTop!=t || lastBottom!=b) {
-                    gradient=LinearGradient(0f,t,0f,b,0x99c8cdd5.toInt(),0x09686d76,Shader.TileMode.CLAMP)
-                    lastTop=t; lastBottom=b
-                }
-                ink.color=INK; ink.shader=gradient
-                c.drawPath(area,ink)
-                ink.shader=null
-            }
-            ink.style=Paint.Style.STROKE
-            ink.color=color; ink.strokeWidth=width
-            c.drawPath(path,ink)
-            ink.style=Paint.Style.FILL
+        if (values==null || frame==null) return
+        path.reset()
+        for(i in 0 until options.bins) {
+            val px=x((i+.5f)*50)
+            val py=y(values[i])
+            if(i==0) path.moveTo(px,py) else path.lineTo(px,py)
         }
-        if (compare) {
-            if (reference!=null) trace(reference.peaks,reference.maximum,RED,1.25f,false)
-            if (profile!=null && profile.voiced) trace(profile.peaks,profile.maximum,BRIGHT,1.35f,false)
-            return
+        area.set(path)
+        area.lineTo(r,b); area.lineTo(l,b); area.close()
+        if (gradient==null || lastTop!=t || lastBottom!=b) {
+            gradient=LinearGradient(0f,t,0f,b,0x99c8cdd5.toInt(),0x09686d76,Shader.TileMode.CLAMP)
+            lastTop=t; lastBottom=b
         }
-        if (profile==null || frame==null) return
-        trace(profile.peaks,0f,SILVER,1.35f,true)
+        ink.color=INK; ink.shader=gradient
+        c.drawPath(area,ink)
+        ink.shader=null
+        ink.style=Paint.Style.STROKE
+        ink.color=SILVER; ink.strokeWidth=1.35f
+        c.drawPath(path,ink)
+        ink.style=Paint.Style.FILL
         if (frame.hz<=0) return
         var count=0
         ink.textSize=9.5f

@@ -43,7 +43,7 @@ internal object MediaImport {
                 if (n > 0) wav.append(samples, n)
                 if (wav.dataSize() == 0L) throw IOException("音轨为空")
             }
-            file.related("txt").writeText("导入音轨 · 48 kHz · 单声道\n分析包含音轨中的所有声音。")
+            file.related("txt").writeText("导入音轨 · 48 kHz · 单声道\n音高和频谱来自整条音轨。")
             checkCancelled()
             success = true
             return file

@@ -107,18 +107,22 @@ final class Spectrum {
         }
     }
 
-    void measure(double hz, float[] bands, float[] bandPower, float[] harmonics) {
+    void measure(VoiceAnalysis.Frame frame) {
+        double hz = frame.hz;
+        float[] bands = frame.spectrum, harmonics = frame.harmonics;
         Arrays.fill(bands, -120f);
-        Arrays.fill(bandPower, 0f);
+        double total = 0, selected = 0;
         Arrays.fill(harmonics, -120f);
         double step = rate / (double) size;
         for (int i = 1; i < power.length; i++) {
             int band = (int) (i * step / HZ_PER_BAND);
-            if (band < bands.length) {
-                bands[band] = Math.max(bands[band], db(power[i]));
-                bandPower[band] += (float) power[i];
-            }
+            if (band >= bands.length) break;
+            bands[band] = Math.max(bands[band], db(power[i]));
+            total += power[i];
+            if (band >= 2000 / HZ_PER_BAND && band < 4000 / HZ_PER_BAND) selected += power[i];
         }
+        frame.power0to8k = total;
+        frame.power2to4k = selected;
         if (hz <= 0) return;
         // A harmonic marker needs an observed local maximum, not only a predicted multiple.
         for (int k = 1; k <= harmonics.length && hz*k < BANDS*HZ_PER_BAND; k++) {

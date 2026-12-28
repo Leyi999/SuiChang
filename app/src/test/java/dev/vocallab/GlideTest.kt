@@ -88,9 +88,9 @@ class GlideTest {
 
     @Test fun draggingWorksAtEveryScaleAndPinchPreservesTheTouchedPitch() {
         for (span in listOf(10f,21.7f,32f,49.99f,50f,54.5f,65f)) {
-            val start=PitchViewport(55f,span)
-            val moved=start.transform(.16f,.38f)
-            assertEquals(start.noteAt(.16f),moved.noteAt(.38f),.0001f)
+            val start=PitchViewport(56f,span)
+            val moved=start.transform(.16f,.28f)
+            assertEquals(start.noteAt(.16f),moved.noteAt(.28f),.0001f)
             assertEquals(span,moved.rows,0f)
             assertTrue(moved.center>start.center)
             val zoom=moved.transform(.32f,.26f,1.37f)
@@ -100,8 +100,26 @@ class GlideTest {
         val view=PitchViewport(64f,32f)
         assertEquals(10f,view.transform(.5f,.5f,50f).rows,0f)
         assertEquals(65f,view.transform(.5f,.5f,.1f).rows,0f)
-        assertEquals(34f,view.transform(1f,0f).center,0f)
-        assertEquals(88f,view.transform(0f,1f).center,0f)
+        assertEquals(23f,view.transform(1f,0f).noteAt(1f),0f)
+        assertEquals(97f,view.transform(0f,1f).noteAt(0f),0f)
+    }
+
+    @Test fun extremePansKeepUsefulNoteLabelsAndAllowMovementAtAnyZoom() {
+        for (rows in listOf(10f,24f,32f,50f,62.5f,65f)) {
+            val start=PitchViewport(60f,rows)
+            val low=start.transform(1f,-5f)
+            val high=start.transform(0f,6f)
+            assertTrue(low.noteAt(1f)>=23f)
+            assertTrue(high.noteAt(0f)<=97f)
+            assertTrue(high.center-low.center>=9f)
+            assertEquals(low,PitchViewport.bounded(34f,rows))
+            assertEquals(high,PitchViewport.bounded(88f,rows))
+        }
+        val low=PitchViewport.bounded(34f,65f)
+        val notes=(low.noteAt(1f).toInt()..low.noteAt(0f).toInt())
+            .filter { PitchRange.label(it,6f) && it>low.noteAt(1f) }.map(VoiceAnalysis::note)
+        assertEquals("C1",notes.first())
+        assertTrue(notes.containsAll(listOf("C2","D5")))
     }
 
     @Test fun centerFitsThePhraseAndVideoIncludesTheRestOfTheTake() {

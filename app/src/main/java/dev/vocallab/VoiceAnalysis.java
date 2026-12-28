@@ -36,8 +36,8 @@ public final class VoiceAnalysis {
         public final long timeMs;
         public final byte[] noteDb = new byte[128];
         public final float[] spectrum = new float[Spectrum.BANDS];
-        // Summed squared FFT magnitudes per band. Never average display peaks for energy ratios.
-        public final float[] bandPower = new float[Spectrum.BANDS];
+        // Linear power totals for the spectrogram footer, independent of display range.
+        double power0to8k, power2to4k;
         public final float[] harmonics = new float[Spectrum.HARMONICS];
         Frame(double freq, double peak, double rms, boolean hot, long time) {
             hz = freq;
@@ -96,7 +96,7 @@ public final class VoiceAnalysis {
         }
         Frame result = new Frame(f, max, rms, samples < warnUntil, endTimeMs);
         spectrum.noteLevels(result.noteDb);
-        spectrum.measure(f, result.spectrum, result.bandPower, result.harmonics);
+        spectrum.measure(result);
         return result;
     }
 

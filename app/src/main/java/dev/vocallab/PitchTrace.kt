@@ -12,7 +12,18 @@ internal data class PitchViewport(val center: Float = 60f, val rows: Float = 32f
     fun transform(from: Float, to: Float, scale: Float = 1f): PitchViewport {
         val span = (rows/scale).coerceIn(10f,65f)
         val next = noteAt(from) - (.5f-to)*span
-        return PitchViewport(next.coerceIn(34f,88f),span)
+        return bounded(next,span)
+    }
+
+    companion object {
+        // One semitone of padding outside C1 and C7. Limit the two visible edges as
+        // well as the center, leaving room to pan even at the widest zoom.
+        fun bounded(center: Float, rows: Float): PitchViewport {
+            val span=rows.coerceIn(10f,65f)
+            val minCenter=maxOf(34f,23f+span/2)
+            val maxCenter=minOf(88f,97f-span/2)
+            return PitchViewport(center.coerceIn(minCenter,maxCenter),span)
+        }
     }
 }
 
@@ -42,8 +53,8 @@ internal class PitchExtent {
     }
 
     fun fitted():PitchViewport = when {
-        low<=high -> PitchViewport((low+high)/2, ((high-low)*1.32f).coerceIn(18f,65f))
-        single>0 -> PitchViewport(single,24f)
+        low<=high -> PitchViewport.bounded((low+high)/2, ((high-low)*1.32f).coerceIn(18f,65f))
+        single>0 -> PitchViewport.bounded(single,24f)
         else -> PitchViewport()
     }
 
@@ -53,7 +64,7 @@ internal class PitchExtent {
         if (low>=view.noteAt(1f)+.5f && high<=view.noteAt(0f)-.5f) return view
         val span=maxOf(view.rows,high-low+4f)
         val center=view.center.coerceIn(high+1f-span/2,low-1f+span/2)
-        return PitchViewport(center,span)
+        return PitchViewport.bounded(center,span)
     }
 }
 

@@ -67,8 +67,8 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
         if (waterfall) {
             plot.waterfall(canvas,history,latest-6000+1000/fps,fps,6*fps,left/d,y,right/d,base,options)
         } else {
-            val profile=ToneProfile.at(history,history.lastIndex,options.averageMs,false)
-            plot.peaks(canvas,current,profile,options,34f,y,right/d,base)
+            val peaks=SpectrumWindow.peaks(history,history.lastIndex,options.averageMs)
+            plot.peaks(canvas,current,peaks,options,34f,y,right/d,base)
         }
         canvas.restore()
         val level = current?.rmsDb ?: -120.0
