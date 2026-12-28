@@ -8,7 +8,7 @@ import kotlin.math.roundToLong
 
 /** Converts successive decoder buffers to a single stereo stream with a continuous sample clock. */
 internal class ImportPcm(
-    private val output: StereoWav,
+    private val output: PcmSink,
     private val rate: Int,
     private val channels: Int,
     private val encoding: Int
@@ -24,7 +24,7 @@ internal class ImportPcm(
 
     init {
         if (rate !in 8000..192000 || channels !in 1..2)
-            throw IOException("仅支持 8–192 kHz 的单声道或双声道伴奏")
+            throw IOException("仅支持 8–192 kHz 的单声道或双声道音频")
         frameSize = channels * when (encoding) {
             AudioFormat.ENCODING_PCM_8BIT -> 1
             AudioFormat.ENCODING_PCM_16BIT -> 2
@@ -35,7 +35,7 @@ internal class ImportPcm(
     }
 
     fun accept(buffer: ByteBuffer) {
-        if (buffer.remaining() % frameSize != 0) throw IOException("伴奏的采样帧不完整")
+        if (buffer.remaining() % frameSize != 0) throw IOException("音频的采样帧不完整")
         buffer.order(ByteOrder.LITTLE_ENDIAN)
         while (buffer.hasRemaining()) {
             val left = sample(buffer)

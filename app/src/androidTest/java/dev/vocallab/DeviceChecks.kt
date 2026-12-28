@@ -24,12 +24,14 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import kotlin.math.abs
 
-/** On-device, no permissions. Two seconds of generated calibration noise and pulses only. */
+/** On-device, no permissions. Only synthetic calibration signals. */
 class DeviceChecks : Instrumentation() {
     private var testUi = false
     private var publish = false
+    private var holdPreview = false
 
     override fun onCreate(arguments: Bundle?) {
+        holdPreview = arguments?.getString("preview") == "true"
         testUi = arguments?.getString("ui") == "true"
         publish = arguments?.getString("publish") == "true" && Build.VERSION.SDK_INT>=29
         super.onCreate(arguments)
@@ -65,7 +67,7 @@ class DeviceChecks : Instrumentation() {
         val pulses = ShortArray(88_200) { if (it % 22050 < 441) 12000 else 0 }
         WavFile(vocal, 48000).use { it.append(signal, signal.size) }
         WavFile(original, 44100).use { it.append(pulses, pulses.size) }
-        BackingImport.decode(targetContext, Uri.fromFile(original), music)
+        MediaImport.backing(targetContext, Uri.fromFile(original), music)
         check(stereoFrames(music) == 96_000L) { "44.1 to 48 kHz conversion length mismatch" }
         report.appendLine("WAV import 44100 mono -> 48000 stereo, 96000 frames")
         val micTime = TrackTiming(1_000_000_000L, 3_000_000_000L, 96_000L, 48000)
@@ -113,34 +115,86 @@ class DeviceChecks : Instrumentation() {
         inspectVideo(video, report)
         val peakVideo=File(dir,"peak.mp4")
         PracticeVideo.render(vocal,mix,peakVideo,false,SpectrumOptions(8000,0,100)) {}
-        report.appendLine("8 kHz frequency plot and envelope")
+        report.appendLine("8 kHz frequency peaks")
         inspectVideo(peakVideo,report)
 
         // Exercise the compressed path on this device's own AAC encoder output.
         val roundTrip = File(dir, "decoded.wav")
-        BackingImport.decode(targetContext, Uri.fromFile(video), roundTrip)
+        MediaImport.backing(targetContext, Uri.fromFile(video), roundTrip)
         val frames = stereoFrames(roundTrip)
         check(abs(frames - 96_000) <= 6144) { "Unexpected reimport length $frames" }
         report.appendLine("MP4 audio reimport, $frames frames")
+        val sample = checkPracticeFiles(dir,video,report)
         if (publish) checkAudioExports(vocal,mix,report)
-        if (testUi) checkTransport(vocal, report)
+        if (testUi) checkTransport(vocal,sample,report)
+    }
+
+    private fun checkPracticeFiles(dir: File, video: File, report: StringBuilder): File {
+        val library = File(dir,"library")
+        val buffer = PracticeBuffer(dir,library)
+        val sample = File(dir,"sweep.wav")
+        val rate = 44100
+        var phase = 0.0
+        val sweep = ShortArray(rate*6) { i ->
+            val t = i.toDouble()/rate
+            phase += 2*Math.PI*(220+18*kotlin.math.sin(t*3)+3*kotlin.math.sin(t*34))/rate
+            var sum = 0.0
+            for (h in 1..18) sum += kotlin.math.sin(phase*h)/h
+            (sum*7200).toInt().toShort()
+        }
+        WavFile(sample,rate).use { it.append(sweep,sweep.size) }
+        val draft = MediaImport.practice(targetContext,Uri.fromFile(sample),buffer)
+        check(draft.isImported() && !draft.hasMusic() && !library.exists())
+        check(draft.length()==44+6*2*48000L)
+        RandomAccessFile(draft,"r").use {
+            val view=checkNotNull(ReviewReader(it).window(3000))
+            check(view.duration==6000L && view.frames.any { f -> f.hz in 195.0..245.0 })
+        }
+        val previous=buffer.dir.list()!!.toSet()
+        val invalid=File(dir,"invalid.mp4").apply { writeText("invalid") }
+        check(runCatching { MediaImport.practice(targetContext,Uri.fromFile(invalid),buffer) }.isFailure)
+        val interrupted=runCatching {
+            MediaImport.practice(targetContext,Uri.fromFile(sample),buffer) {
+                if (it>5) throw InterruptedException()
+            }
+        }
+        check(interrupted.exceptionOrNull() is InterruptedException)
+        check(buffer.dir.list()!!.toSet()==previous && draft.isFile)
+        val saved=buffer.save(draft)
+        check(saved.isImported() && saved.related("txt").isFile && !draft.exists())
+        val track=MediaImport.practice(targetContext,Uri.fromFile(video),buffer)
+        RandomAccessFile(track,"r").use {
+            val view=checkNotNull(ReviewReader(it).window(1000))
+            check(view.duration in 1800L..2200L && view.waveform.any { a -> a>0f })
+        }
+        buffer.clear(track)
+        check(buffer.dir.list()!!.isEmpty() && video.isFile && sample.isFile && saved.isFile)
+        report.appendLine("Practice: WAV pitch, MP4 audio, cancel, invalid file, explicit save and reset")
+        return sample
     }
 
     /** Only the media rows created from our calibration clips are removed. */
     private fun checkAudioExports(vocal: File, mix: File, report: StringBuilder) {
         val resolver = targetContext.contentResolver
-        for (kind in listOf(ExportKind.MIX,ExportKind.VOCAL,ExportKind.SYSTEM,ExportKind.DETAILS)) {
+        for (kind in listOf(ExportKind.MIX,ExportKind.VOCAL,ExportKind.IMPORTED,ExportKind.SYSTEM,ExportKind.DETAILS)) {
             val result = MediaExport.render(targetContext,vocal,kind,MixSettings(),true) {}
             try {
                 checkShared(kind,result.shareIntent())
                 val bytes=checkNotNull(resolver.openInputStream(result.uri)).use { it.readBytes() }
                 val expected=when(kind) {
                     ExportKind.MIX -> mix.readBytes()
-                    ExportKind.VOCAL -> vocal.readBytes()
+                    ExportKind.VOCAL, ExportKind.IMPORTED -> vocal.readBytes()
                     ExportKind.SYSTEM -> vocal.related("music.wav").readBytes()
                     else -> vocal.report().toByteArray()
                 }
                 check(bytes.contentEquals(expected)) { "Incorrect track for $kind" }
+                if (kind==ExportKind.MIX) {
+                    val buffer=PracticeBuffer(vocal.parentFile!!, File(vocal.parentFile,"library"))
+                    val track=MediaImport.practice(targetContext,result.uri,buffer)
+                    check(track.length()==vocal.length())
+                    buffer.clear(track)
+                    report.appendLine("content URI: stereo WAV -> mono practice")
+                }
                 report.appendLine("Published $kind, verified path, MIME, read grant and ${bytes.size} bytes")
             } finally {
                 check(resolver.delete(result.uri,null,null)==1)
@@ -231,7 +285,7 @@ class DeviceChecks : Instrumentation() {
     }
 
     /** Exercise the real buttons with a synthetic draft. No recording or audio playback. */
-    private fun checkTransport(signal: File, report: StringBuilder) {
+    private fun checkTransport(signal: File, sample: File, report: StringBuilder) {
         val library = File(targetContext.filesDir,"takes")
         val buffer = PracticeBuffer(targetContext.cacheDir,library)
         check(buffer.dir.list().isNullOrEmpty()) { "A pending practice exists" }
@@ -258,6 +312,39 @@ class DeviceChecks : Instrumentation() {
             return null
         }
         fun key(label:String) = checkNotNull(activity.window.decorView.button(label)) { "Missing $label" }
+        // Let Android deliver the picker result without exposing the user's documents.
+        val picker=object:ActivityMonitor() {
+            override fun onStartActivity(intent:Intent):ActivityResult? {
+                if (intent.action!=Intent.ACTION_OPEN_DOCUMENT) return null
+                check(intent.hasCategory(Intent.CATEGORY_OPENABLE))
+                check(intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toSet()==setOf("audio/*","video/*"))
+                return ActivityResult(Activity.RESULT_OK,Intent().setData(Uri.fromFile(sample)))
+            }
+        }
+        addMonitor(picker)
+        try {
+            ui {
+                check(key("选择伴奏 · 仅录人声").isEnabled)
+                check(key("导入音频或视频").performClick())
+            }
+            var ready=false
+            for (i in 1..100) {
+                Thread.sleep(50)
+                ui { ready=key("保存").isEnabled }
+                if (ready) break
+            }
+            check(ready) { "Imported draft was not ready" }
+            check(library.list().orEmpty().toSet()==before)
+            if (holdPreview) Thread.sleep(12000)
+            ui {
+                check(key("回听").isEnabled && key("导出").isEnabled)
+                check(key("重置").performClick() && !key("保存").isEnabled)
+            }
+            check(buffer.dir.list().isNullOrEmpty() && sample.isFile)
+            report.appendLine("UI: mic default, audio/video picker result, review, reset without saving")
+        } finally {
+            removeMonitor(picker)
+        }
         buffer.dir.mkdirs()
         val tmp = Files.createTempFile(buffer.dir.toPath(),"20000101_000000_000-", ".wav").toFile()
         val saved = File(library,tmp.name)

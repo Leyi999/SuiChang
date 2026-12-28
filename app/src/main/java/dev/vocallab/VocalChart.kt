@@ -3,16 +3,6 @@ package dev.vocallab
 import android.graphics.*
 import kotlin.math.*
 
-internal const val MIDNIGHT = 0xFF0B131D.toInt()
-internal const val PANEL = 0xFF152230.toInt()
-internal const val SURFACE = 0xFF223448.toInt()
-internal const val MINT = 0xFF5BE3BC.toInt()
-internal const val INK = 0xFFF4F7FB.toInt()
-internal const val MUTED = 0xFFA6B9CB.toInt()
-internal const val WARM = 0xFFFFB782.toInt()
-internal const val CORAL = 0xFFFF817F.toInt()
-
-
 /** Draws the off-screen video chart without an Activity or View. */
 internal class VocalChart(private val fps:Int, private val waterfall:Boolean, private val options:SpectrumOptions) {
     private val plot=FrequencyPlot()
@@ -68,22 +58,22 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
         line.textAlign = Paint.Align.LEFT
         for (i in -3..3) {
             val y = mid - 3*i*step
-            line.color = if (i==0) 0xFF3E5969.toInt() else SURFACE
+            line.color = if (i==0) EDGE else SURFACE
             canvas.drawLine(left,y,right,y,line)
-            line.color = MUTED
+            line.color = SILVER
             canvas.drawText(noteNames[center+3*i],0f,y+3.6f*d,line)
         }
         for (i in 0..3) {
             val x = left + i*(right-left)/3
             line.color = SURFACE
             canvas.drawLine(x,top,x,bottom,line)
-            line.color = MUTED
+            line.color = SILVER
             line.textAlign = when (i) { 0 -> Paint.Align.LEFT; 3 -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
             canvas.drawText(timesLabel[i],x,bottom+16*d,line)
         }
         canvas.save()
         canvas.clipRect(left-4*d,top-5*d,right+5*d,bottom+5*d)
-        line.color = MINT
+        line.color = BRIGHT
         line.strokeWidth = 2.5f*d
         var prev = 0f
         var prevX = 0f
@@ -99,9 +89,9 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
                 if (prev > 0 && abs(prev-value) < 5) canvas.drawLine(prevX,prevY,x,y,line)
                 else canvas.drawPoint(x,y,line)
                 if (age == 0L) {
-                    line.color = 0x405BE3BC
+                    line.color = 0x3bff182e
                     canvas.drawCircle(x,y,8*d,line)
-                    line.color = MINT
+                    line.color = RED
                     canvas.drawCircle(x,y,4*d,line)
                 }
                 prevX = x
@@ -128,9 +118,9 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
             val db = -60 + 60.0*i/48
             line.color = when {
                 db > level && (db > peak || db + 1.25 < peak) -> SURFACE
-                db > -3 -> CORAL
-                db > -12 -> WARM
-                else -> MINT
+                db > -3 -> RED
+                db > -12 -> BRIGHT
+                else -> SILVER
             }
             canvas.drawRoundRect(segment*i,height-9*d,segment*(i+1)-1.7f*d,
                 height-1*d,d,d,line)

@@ -21,6 +21,12 @@ internal enum class Source(val title: String, val requiresCapture: Boolean = fal
 }
 
 internal fun File.related(suffix: String) = File(parentFile, nameWithoutExtension + "." + suffix)
+internal fun File.isImported() = "_import_" in nameWithoutExtension
+internal fun File.trackLabel() = when {
+    hasMusic() -> "双轨"
+    isImported() -> "导入"
+    else -> "人声"
+}
 internal fun File.hasMusic() = related("music.wav").length() > 44
 internal fun File.report(): String = listOf(related("txt"), related("music.txt"))
     .mapNotNull { runCatching { it.readText().trim() }.getOrNull() }
@@ -86,7 +92,7 @@ internal class TakeSession(
     private fun open(data: Intent?) {
         val capture = projection
         if (capture == null) {
-            status(if (source == Source.LOCAL) "本地伴奏 · 已准备" else "只录制麦克风")
+            status(if (source == Source.LOCAL) "本地伴奏 · 已准备" else "")
             beginMic()
         } else {
             if (data == null && !capture.active) return complete(null,"共享已结束，请重新授权",null)

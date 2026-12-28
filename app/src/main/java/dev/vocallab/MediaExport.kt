@@ -23,6 +23,7 @@ internal enum class ExportKind(val label: String, val suffix: String, val mime: 
     VIDEO("视频", "mp4", "video/mp4"),
     MIX("音频", "wav", "audio/wav"),
     VOCAL("人声", "wav", "audio/wav"),
+    IMPORTED("原音", "wav", "audio/wav"),
     SYSTEM("系统伴奏", "wav", "audio/wav"),
     LOCAL("本地伴奏", "wav", "audio/wav"),
     DETAILS("录音详情", "txt", "text/plain");
@@ -42,7 +43,7 @@ internal enum class ExportKind(val label: String, val suffix: String, val mime: 
         fun choices(vocal: File): List<ExportKind> = buildList {
             add(VIDEO)
             add(MIX)
-            add(VOCAL)
+            add(if (vocal.isImported()) IMPORTED else VOCAL)
             if (vocal.hasMusic()) {
                 val local = runCatching {
                     vocal.related("music.txt").useLines { lines -> lines.any { "本地伴奏" in it } }
@@ -71,7 +72,7 @@ internal object MediaExport {
         fun temp(suffix: String) = File.createTempFile("export-",suffix,context.cacheDir).also { temps.add(it) }
         try {
             val file = when (kind) {
-                ExportKind.VOCAL -> vocal
+                ExportKind.VOCAL, ExportKind.IMPORTED -> vocal
                 ExportKind.SYSTEM, ExportKind.LOCAL -> vocal.related("music.wav")
                 ExportKind.DETAILS -> temp(".txt").apply { writeText(vocal.report()) }
                 ExportKind.MIX -> temp(".wav").also { out ->

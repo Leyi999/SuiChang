@@ -27,6 +27,15 @@ class ExportKindTest {
         assertEquals(ExportKind.LOCAL,ExportKind.choices(dry).last())
     }
 
+    @Test fun importedPrimaryIsNeverAdvertisedAsIsolatedVocals() {
+        val file=temp.newFile("20261227_233000_777_import_123.wav")
+        assertEquals("导入",file.trackLabel())
+        assertEquals(listOf("视频","音频","原音"),ExportKind.choices(file).map { it.label })
+        file.related("music.wav").writeBytes(ByteArray(64))
+        file.related("music.txt").writeText("后期导入本地伴奏")
+        assertEquals(listOf("视频","音频","原音","本地伴奏"),ExportKind.choices(file).map { it.label })
+    }
+
     @Test fun timestampsAndTypesGiveSeparateShareableNames() {
         val stamp=Date(1234567890123L)
         val names=ExportKind.entries.map { it.fileName(stamp) }

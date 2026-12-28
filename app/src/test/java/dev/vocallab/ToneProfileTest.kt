@@ -34,6 +34,7 @@ class ToneProfileTest {
         val q=ToneProfile.at(b,11,SpectrumOptions(8000,-20).averageMs)!!
         assertEquals(100*.16/1.2,p.second,.08)
         assertEquals(p.second,q.second,.08)
+        assertEquals(p.peaks.maxOrNull()!!,p.maximum,0f)
         assertEquals(6.02,(p.maximum-q.maximum).toDouble(),.1)
         assertEquals(100,SpectrumOptions().bins)
         assertEquals(160,SpectrumOptions(8000).bins)

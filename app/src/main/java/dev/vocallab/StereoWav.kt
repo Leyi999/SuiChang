@@ -9,8 +9,13 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlin.math.roundToInt
 
+/** Resampled left/right pair in signed 16-bit units. */
+internal fun interface PcmSink {
+    fun add(left: Double, right: Double)
+}
+
 /** Stream PCM16 at 48 kHz to a private temporary file, publish only a finalized RIFF. */
-internal class StereoWav private constructor(private val out: RandomAccessFile) {
+internal class StereoWav private constructor(private val out: RandomAccessFile) : PcmSink {
     companion object {
         const val RATE = 48_000
         const val MAX_FRAMES = (0xffff_ffffL - 36) / 4
@@ -42,7 +47,7 @@ internal class StereoWav private constructor(private val out: RandomAccessFile) 
     private val buffer = ByteBuffer.allocate(32 * 1024).order(ByteOrder.LITTLE_ENDIAN)
     private var frames = 0L
 
-    fun add(left: Double, right: Double) {
+    override fun add(left: Double, right: Double) {
         if (frames >= MAX_FRAMES) throw IOException("音频超过 WAV 文件长度限制")
         if (!buffer.hasRemaining()) flush()
         buffer.putShort(left.roundToInt().coerceIn(-32768, 32767).toShort())

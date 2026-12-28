@@ -8,16 +8,9 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import kotlin.math.*
 
-internal const val DESK = 0xff0a101c.toInt()
-internal const val SUBTLE = 0xff93a6bc.toInt()
-internal const val SEA = 0xff55e6c0.toInt()
-internal const val ICE = 0xff83bcff.toInt()
-internal const val SUN = 0xffffc889.toInt()
-internal const val RED = 0xffff686f.toInt()
-private const val GRID = 0xff233142.toInt()
-private const val DARK = 0xff0e1726.toInt()
-private const val ACCENT = 0xff324459.toInt()
-private const val PIANO = 0xff141f30.toInt()
+private const val GRID = 0xff2d2f35.toInt()
+private const val DARK = 0xff17181b.toInt()
+private const val PIANO = 0xff202226.toInt()
 
 /** All coordinates in dp. A single time mapping drives the trace, scrub gestures and waterfall. */
 internal class PitchDesk(context: Context) : View(context) {
@@ -28,7 +21,7 @@ internal class PitchDesk(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
     private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val bold = Typeface.create("sans-serif", Typeface.BOLD)
+    private val timeFace = Typeface.create("sans-serif-condensed-medium", Typeface.NORMAL)
     private val names = Array(128) { VoiceAnalysis.note(it) }
     private val trace = Path()
     private val live = ArrayDeque<VoiceAnalysis.Frame>()
@@ -176,7 +169,7 @@ internal class PitchDesk(context: Context) : View(context) {
         if (focus!=2) drawPitch(c,w,0f,split,left,right)
         if (focus!=1) drawFrequency(c,w,split,h)
         if (focus==0) {
-            fill(c,w/2-14,split-1.5f,w/2+14,split+1.5f,0xff5c6c7e.toInt(),2f)
+            fill(c,w/2-14,split-1.5f,w/2+14,split+1.5f,STEEL,1f)
         }
         c.restore()
     }
@@ -185,7 +178,7 @@ internal class PitchDesk(context: Context) : View(context) {
         if(y !in top..bottom) return
         val name=names[midi]
         val x=cursorX+12
-        p.typeface=bold
+        p.typeface=medium
         p.textSize=40f
         val size=minOf(40f,40f*(right-x-3)/p.measureText(name),(bottom-top)*.42f)
         if (size<12) return
@@ -194,15 +187,15 @@ internal class PitchDesk(context: Context) : View(context) {
             .coerceIn(top+size*.85f,bottom-size*.18f)
         p.strokeWidth=3.5f
         p.style=Paint.Style.STROKE
-        text(c,name,x,baseline,size,0xe808111e.toInt(),face=bold)
+        text(c,name,x,baseline,size,DESK,face=medium)
         p.style=Paint.Style.FILL
-        text(c,name,x,baseline,size,Color.WHITE,face=bold)
+        text(c,name,x,baseline,size,Color.WHITE,face=medium)
     }
 
     private fun tip(c:Canvas,w:Float,y:Float,value:String) {
         p.textSize=12f; p.typeface=medium
         val half=p.measureText(value)*.5f+10
-        fill(c,w/2-half,y,w/2+half,y+25,0xf22a4055.toInt(),8f)
+        fill(c,w/2-half,y,w/2+half,y+25,SURFACE,4f)
         text(c,value,w/2,y+17,12f,INK,Paint.Align.CENTER)
     }
 
@@ -214,7 +207,7 @@ internal class PitchDesk(context: Context) : View(context) {
         step=(bottom-top)/rows
         val pitch=active?.hz?.takeIf { it>0 }?.let { VoiceAnalysis.midi(it).toFloat() }
         val note=pitch?.roundToInt()
-        fill(c,0f,y,w,top,0xff121e2e.toInt())
+        fill(c,0f,y,w,top,PANEL)
         fill(c,0f,top,w,bottom,DARK)
         fill(c,0f,top,left,bottom,PIANO)
         fill(c,right,top,w,bottom,PIANO)
@@ -230,27 +223,27 @@ internal class PitchDesk(context: Context) : View(context) {
             val barTop=cy-step/2
             val barBottom=cy+step/2
             if (sharp) {
-                fill(c,left,barTop,right,barBottom,0xff0b1321.toInt())
-                fill(c,0f,barTop,left-7,barBottom,0xff07101b.toInt(),1.7f)
-                fill(c,right+7,barTop,w,barBottom,0xff07101b.toInt(),1.7f)
+                fill(c,left,barTop,right,barBottom,0xff121315.toInt())
+                fill(c,0f,barTop,left-7,barBottom,0xff0c0d0f.toInt(),.7f)
+                fill(c,right+7,barTop,w,barBottom,0xff0c0d0f.toInt(),.7f)
             }
-            if(activeRow) fill(c,0f,barTop,w,barBottom,0x2832dcb8)
-            line(c,left,cy,right,cy,when {activeRow->0x987ce7ca.toInt();white->ACCENT;sharp->0xff152131.toInt();else->GRID},if(white) .9f else .55f)
+            if(activeRow) fill(c,0f,barTop,w,barBottom,0x17c8cdd5)
+            line(c,left,cy,right,cy,when {activeRow->STEEL;white->EDGE;sharp->0xff1e2024.toInt();else->GRID},if(white) .9f else .55f)
             val show = activeRow || (!sharp && (step>=10 || white || step>=6 && midi%12 in listOf(4,7)))
             if (show && cy>top+6 && cy<bottom-6 && (!sharp || activeRow) && (activeRow || note==null || abs(midi-note)*step>10f)) {
                 val size=if(activeRow) 12f else if(white) 11.5f else 10.5f
-                val color=if(activeRow)SEA else if(white)INK else SUBTLE
+                val color=if(activeRow)DESK else if(white)INK else SUBTLE
                 if(activeRow) {
-                    fill(c,0f,cy-7,left-1,cy+7,0xff183f40.toInt(),3f)
-                    fill(c,right+1,cy-7,w,cy+7,0xff183f40.toInt(),3f)
+                    fill(c,0f,cy-7,left-1,cy+7,SILVER,1f)
+                    fill(c,right+1,cy-7,w,cy+7,SILVER,1f)
                 }
                 text(c,names[midi],left/2,cy+size*.34f,size,color,Paint.Align.CENTER)
                 text(c,names[midi],w-left/2,cy+size*.34f,size,color,Paint.Align.CENTER)
             }
         }
         c.restore()
-        line(c,left,top,left,bottom,ACCENT)
-        line(c,right,top,right,bottom,ACCENT)
+        line(c,left,top,left,bottom,EDGE)
+        line(c,right,top,right,bottom,EDGE)
         val interval = if (seconds<=7) 1000L else 2000L
         val start=(now-(cursorX-left)/scaleX).toLong().coerceAtLeast(0)
         val end=(now+(right-cursorX)/scaleX).toLong()
@@ -261,12 +254,12 @@ internal class PitchDesk(context: Context) : View(context) {
             val x=cursorX + (i*interval-now)*scaleX
             if (!input && total>0 && i*interval>total) break
             line(c,x,top,x,bottom,GRID)
-            line(c,x,top-4,x,top,0xff495f79.toInt())
+            line(c,x,top-4,x,top,STEEL)
             if(abs(x-cursorX)>43f && x>left+16f && x<right-16f) text(c,clock(i*interval),x,y+16,10.2f,SUBTLE,centered)
         }
         c.restore()
         text(c,"音高",left*.5f,y+16,10.5f,INK,centered)
-        text(c,if(focus==1)"还原" else "全屏",w-left*.5f,y+16,10.5f,SEA,centered)
+        text(c,if(focus==1)"还原" else "全屏",w-left*.5f,y+16,10.5f,INK,centered)
         c.save()
         c.clipRect(left,top,right,bottom)
         trace.reset()
@@ -285,14 +278,14 @@ internal class PitchDesk(context: Context) : View(context) {
             lastMs=f.timeMs
         }
         p.style=Paint.Style.STROKE
-        p.color=0x2547dec9; p.strokeWidth=6f; c.drawPath(trace,p)
-        p.color=SEA; p.strokeWidth=2.4f; c.drawPath(trace,p)
+        p.color=0xa0101113.toInt(); p.strokeWidth=4.5f; c.drawPath(trace,p)
+        p.color=BRIGHT; p.strokeWidth=2.1f; c.drawPath(trace,p)
         p.style=Paint.Style.FILL
-        line(c,cursorX,top,cursorX,bottom,0xcaffc889.toInt(),1.1f)
+        line(c,cursorX,top,cursorX,bottom,PLAYHEAD,.95f)
         if(pitch!=null) {
             val cy=mid-(pitch-center)*step
             drawNote(c,pitch.roundToInt(),cy,top,bottom,right)
-            dot(c,cursorX,cy,9f,0x4646e0bd); dot(c,cursorX,cy,4.7f,INK); dot(c,cursorX,cy,3.2f,SEA)
+            dot(c,cursorX,cy,6.5f,DESK); dot(c,cursorX,cy,5.2f,BRIGHT); dot(c,cursorX,cy,3.8f,RED)
         }
         c.restore()
         if (probe && initY<split) {
@@ -303,8 +296,9 @@ internal class PitchDesk(context: Context) : View(context) {
             } else "未检测到稳定音高"
             tip(c,w,top+6,info)
         }
-        fill(c,cursorX-26,y+3,cursorX+26,top-3,0xff3e3431.toInt(),6f)
-        text(c,clock(now)+"."+(now/100%10),cursorX,y+16,11f,SUN,centered)
+        fill(c,cursorX-25,y+2,cursorX+25,top-3,SURFACE,3f)
+        fill(c,cursorX-5,top-2,cursorX+5,top,RED)
+        text(c,clock(now)+"."+(now/100%10),cursorX,y+16,11.5f,INK,centered,timeFace)
     }
 
     private var target = 0
@@ -315,36 +309,34 @@ internal class PitchDesk(context: Context) : View(context) {
         val b=h-24
         val slot=tabSize(w)
         fill(c,0f,y,w,h,DESK)
-        line(c,0f,y,w,y,ACCENT)
+        line(c,0f,y,w,y,EDGE)
         if(analysis) {
             drawAnalysis(c,w,h)
             fill(c,0f,y,w,y+40,DESK)
         }
         val selected=when { analysis -> 2; waterfall -> 0; else -> 1 }
-        fill(c,8f,y+7,8+3*slot,y+35,PIANO,9f)
         for(i in 0..2) {
             val x=8+slot*i
-            if(selected==i) fill(c,x,y+7,x+slot,y+35,0xff20433f.toInt(),8f)
-            text(c,when(i){0->"声谱";1->"频峰";else->"分析"},x+slot/2,y+25,12f,
-                if(selected==i)SEA else SUBTLE,Paint.Align.CENTER)
+            if(selected==i) fill(c,x+slot/2-11,y+31,x+slot/2+11,y+33,RED)
+            text(c,when(i){0->"声谱";1->"频峰";else->"分析"},x+slot/2,y+24,13f,
+                if(selected==i)BRIGHT else SUBTLE,Paint.Align.CENTER,medium)
         }
-        if(reference!=null) dot(c,3*slot+2,y+13,2.6f,SUN)
+        if(reference!=null) dot(c,3*slot+2,y+13,2.6f,RED)
         text(c,khz(options.ceiling)+" kHz  ▾",w-82,y+25,12f,INK,Paint.Align.CENTER)
-        text(c,if(focus==2)"还原" else "全屏",w-13,y+25,12f,SEA,Paint.Align.RIGHT)
+        text(c,if(focus==2)"还原" else "全屏",w-13,y+25,12f,INK,Paint.Align.RIGHT)
         if(analysis || b<=top+8) return
         val r=if(waterfall) w-34f else w-14
         if(waterfall) {
             val start=now-((cursorX-l)/scaleX).roundToLong()
             val columns=(seconds*40).roundToInt().coerceIn(2,480)
             plot.waterfall(c,frames,start,40,columns,l,top,r,b,options)
-            line(c,cursorX,top,cursorX,b,SUN,1f)
+            line(c,cursorX,top,cursorX,b,PLAYHEAD,.95f)
             plot.legend(c,r,b)
-            text(c,"2–4 kHz",l,b+17,10f,SEA)
+            text(c,"2–4 kHz",l,b+17,10f,INK)
             val v=profile?.takeIf { it.voiced && it.second.isFinite() }
             text(c,if (v==null) "—" else percent(v.second),l+49,b+17,11f,INK)
         } else {
             plot.peaks(c,active,profile,options,l,top,r,b)
-            if(w>316) text(c,"包络",8+slot*3+13,y+25,10f,SEA)
         }
         if(probe && initY>y+38) {
             val fx=probeX.coerceIn(l,r)
@@ -390,27 +382,27 @@ internal class PitchDesk(context: Context) : View(context) {
         c.clipRect(0f,40f,w,h)
         analysisScroll=analysisScroll.coerceIn(0f,panel-h)
         c.translate(0f,-analysisScroll)
-        text(c,"频谱包络",14f,63f,14f,INK,face=bold)
+        text(c,"频峰对比",14f,63f,14f,INK,face=medium)
         text(c,"峰值对齐 · 相对 dB",w-14,63f,11f,SUBTLE,end)
         plot.peaks(c,active,current,options,34f,t,w-16,b,true,a)
         val yy=b+28
         actionY=yy-analysisScroll
-        fill(c,12f,yy,w*.51f-4,yy+36,if(current==null) PIANO else 0xff45382e.toInt(),10f)
+        fill(c,12f,yy,w*.51f-4,yy+36,if(current==null) PIANO else SURFACE,5f)
         text(c,if(a==null)"设为 A" else "更新 A",w*.255f+4,yy+23,13f,
-            if(current==null) SUBTLE else SUN,middle)
-        fill(c,w*.51f+4,yy,w-12,yy+36,PIANO,10f)
+            if(current==null) SUBTLE else INK,middle)
+        fill(c,w*.51f+4,yy,w-12,yy+36,PIANO,5f)
         text(c,"清除 A",w*.755f-4,yy+23,13f,if(a==null)SUBTLE else INK,middle)
         val start=yy+59
         text(c,if(options.averageMs==0)"单帧" else "${options.averageMs} ms 平均",16f,start,11f,SUBTLE)
         fun stamp(ms:Long)=clock(ms)+"."+(ms/100%10)
-        text(c,if(a==null)"A  参考" else "A  "+stamp(referenceTime),xA,start,12f,SUN,end)
-        text(c,"B  "+stamp(now),xB,start,12f,SEA,end)
+        text(c,if(a==null)"A  参考" else "A  "+stamp(referenceTime),xA,start,12f,ALERT,end)
+        text(c,"B  "+stamp(now),xB,start,12f,INK,end)
         fun metric(i:Int,name:String,format:(ToneProfile)->String) {
             val pos=start+row*(i+1)
             line(c,16f,pos-row*.69f,w-16,pos-row*.69f,GRID)
-            text(c,name,16f,pos,12f,MUTED)
-            text(c,if(a==null)"—" else format(a),xA,pos,12.5f,if(a==null) SUBTLE else SUN,end)
-            text(c,if(current==null)"—" else format(current),xB,pos,12.5f,if(current==null) SUBTLE else SEA,end)
+            text(c,name,16f,pos,12f,SILVER)
+            text(c,if(a==null)"—" else format(a),xA,pos,12.5f,if(a==null) SUBTLE else ALERT,end)
+            text(c,if(current==null)"—" else format(current),xB,pos,12.5f,if(current==null) SUBTLE else INK,end)
         }
         fun number(v:Double,unit:String)=if(v.isFinite()) decimal(v)+unit else "—"
         metric(0,"音高") { names[VoiceAnalysis.midi(it.pitch).roundToInt()]+"  "+it.pitch.roundToInt()+" Hz" }
@@ -425,9 +417,9 @@ internal class PitchDesk(context: Context) : View(context) {
             when(it.formants?.stable) { true->"较稳定";false->"仅供参考";null->"不足" }
         }
         text(c,if(a==null)"选择有声片段设为 A，拖动回听或再唱一遍对比。"
-            else "A 仅在本次练习中保留。B 跟随当前人声。",w*.5f,panel-26,11f,MUTED,middle)
+            else "A 仅在本次练习中保留。B 跟随当前音轨。",w*.5f,panel-26,11f,SILVER,middle)
         if (a!=null && referenceAverage!=options.averageMs) {
-            text(c,"A 使用 ${referenceAverage} ms，B 使用 ${options.averageMs} ms。可重新设定 A。",w*.5f,panel-9,10.5f,SUN,middle)
+            text(c,"A 使用 ${referenceAverage} ms，B 使用 ${options.averageMs} ms。可重新设定 A。",w*.5f,panel-9,10.5f,ALERT,middle)
         } else text(c,"建议同音高、同元音、相近响度下比较。",w*.5f,panel-9,10.5f,SUBTLE,middle)
         c.restore()
     }

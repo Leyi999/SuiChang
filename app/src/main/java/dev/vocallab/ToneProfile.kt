@@ -18,7 +18,6 @@ internal data class SpectrumOptions(
 /** A snapshot of one short window of dry voice. No PCM or recording paths are retained. */
 internal class ToneProfile private constructor(
     val peaks: FloatArray,
-    val envelope: FloatArray,
     val pitch: Double,
     val first: Double,
     val second: Double,
@@ -27,7 +26,7 @@ internal class ToneProfile private constructor(
     val formants: Formants?
 ) {
     val voiced get() = pitch>0
-    val maximum = envelope.maxOrNull() ?: -120f
+    val maximum = peaks.maxOrNull() ?: -120f
 
     companion object {
         private fun db(x:Double) = 10*log10(x.coerceAtLeast(1e-12))
@@ -53,7 +52,6 @@ internal class ToneProfile private constructor(
             }
             val peaks=FloatArray(energy.size) { db(peakPower[it]/n).toFloat() }
             val pitch=if (last.rmsDb >= -57) last.hz else 0.0
-            val envelope=smooth(peakPower,n,pitch)
             val all=energy.sum()
             fun sum(a:Int,b:Int):Double {
                 var s=0.0
@@ -74,27 +72,12 @@ internal class ToneProfile private constructor(
             }
             val estimate=if (detail && !clipped && pitch in 65.0..350.0 && stable*4>=3*n)
                 Formants.fit(energy,pitch,stable) else null
-            return ToneProfile(peaks,envelope,pitch,share(1000,3000),share(2000,4000),balance,tilt,estimate)
-        }
-
-        // A smoothed spectral contour, not three selected harmonic spikes.
-        private fun smooth(power:DoubleArray, count:Int, pitch:Double):FloatArray {
-            val radius=(pitch/50).roundToInt().coerceIn(4,14)
-            return FloatArray(power.size) { i ->
-                var sum=0.0
-                var weights=0.0
-                for (j in max(0,i-radius)..min(power.lastIndex,i+radius)) {
-                    val weight=(radius+1-abs(j-i)).toDouble()
-                    sum+=power[j]*weight
-                    weights+=weight
-                }
-                db(sum/(weights*count)).toFloat()
-            }
+            return ToneProfile(peaks,pitch,share(1000,3000),share(2000,4000),balance,tilt,estimate)
         }
     }
 }
 
-/** Approximate LPC envelope from the 0–5 kHz band powers. Suppress ambiguous triplets. */
+/** Estimate formants with LPC from the 0–5 kHz band powers. Suppress ambiguous triplets. */
 internal data class Formants(val hz:List<Int>, val stable:Boolean) {
     companion object {
         private const val ORDER=14

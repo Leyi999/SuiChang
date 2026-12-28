@@ -22,6 +22,13 @@ internal class Key @JvmOverloads constructor(context: Context, symbol: Symbol = 
     private val d = resources.displayMetrics.density
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap=Paint.Cap.ROUND; strokeJoin=Paint.Join.ROUND }
     private val path = Path()
+    private val rim by lazy {
+        SweepGradient(0f,0f,intArrayOf(STEEL,SILVER,EDGE,STEEL,BRIGHT,STEEL,EDGE,SILVER,STEEL),null)
+    }
+    private val cap by lazy {
+        LinearGradient(-9f,-26f,10f,26f,intArrayOf(BRIGHT,SILVER,0xff949aa5.toInt()),
+            floatArrayOf(0f,.54f,1f),Shader.TileMode.CLAMP)
+    }
 
     init {
         isFocusable=true
@@ -32,7 +39,7 @@ internal class Key @JvmOverloads constructor(context: Context, symbol: Symbol = 
         if(caption) {
             pen.style=Paint.Style.FILL
             pen.textAlign=Paint.Align.CENTER
-            pen.color=if(lit) SEA else labelColor
+            pen.color=if(lit) INK else labelColor
             pen.textSize=11.5f*d
             c.drawText(text.toString(),width/2f,height-9*d,pen)
         }
@@ -41,8 +48,8 @@ internal class Key @JvmOverloads constructor(context: Context, symbol: Symbol = 
         val pressed=if (isPressed) .91f else 1f
         val size = d * pressed
         c.scale(size,size)
-        pen.strokeWidth=1.85f
-        pen.color=if (lit) SEA else INK
+        pen.strokeWidth=1.65f
+        pen.color=if (lit) BRIGHT else SILVER
         pen.style=Paint.Style.STROKE
         fun line(x:Float,y:Float,x2:Float,y2:Float)=c.drawLine(x,y,x2,y2,pen)
         fun rect(x:Float,y:Float,x2:Float,y2:Float,r:Float)=c.drawRoundRect(x,y,x2,y2,r,r,pen)
@@ -95,23 +102,30 @@ internal class Key @JvmOverloads constructor(context: Context, symbol: Symbol = 
                 rect(-7f,-9f,-2f,9f,1.5f);rect(2f,-9f,7f,9f,1.5f)
             }
             Symbol.LOGO -> {
-                pen.strokeWidth=3.15f;pen.color=SEA
-                line(-10f,-1f,-10f,2f); line(-5f,-5f,-5f,6f);line(0f,-10f,0f,9f)
-                line(5f,-6f,5f,4f);line(10f,-3f,10f,1f)
+                // Five slanted bars mirror the launcher glyph.
+                c.skew(-.23f,0f)
+                pen.strokeCap=Paint.Cap.BUTT
+                pen.strokeWidth=3.2f
+                pen.color=SILVER
+                line(-10f,-3f,-10f,4f); line(-5f,-8f,-5f,9f)
+                line(5f,-6f,5f,6f); line(10f,-4f,10f,2f)
+                pen.color=RED
+                line(0f,-12f,0f,12f)
             }
             else -> {
                 val s=min(1f,minOf(height,width)/(68f*d))
                 c.scale(s,s)
-                pen.color=0x49ff656c
-                pen.strokeWidth=1.5f
+                pen.shader=rim
+                pen.strokeWidth=1.25f
                 dot(0f,0f,31.5f)
                 pen.style=Paint.Style.FILL
-                pen.color=RED
-                dot(0f,0f,27f)
-                pen.color=Color.WHITE
+                pen.shader=cap
+                dot(0f,0f,27.5f)
+                pen.shader=null
+                pen.color=if (symbol==Symbol.STOP) RED else DESK
                 when (symbol) {
                     Symbol.CANCEL -> { pen.strokeWidth=2.8f;line(-7f,-7f,7f,7f);line(7f,-7f,-7f,7f) }
-                    Symbol.STOP -> rect(-9f,-9f,9f,9f,2.6f)
+                    Symbol.STOP -> rect(-10f,-10f,10f,10f,2f)
                     else -> {
                         rect(-5f,-13f,5f,4f,5f)
                         pen.style=Paint.Style.STROKE
@@ -147,10 +161,10 @@ internal class TakeWave(context: Context): View(context) {
             val n=(i*samples.size)/size
             val s=(samples.getOrNull(n) ?: 0f).coerceIn(0f,1f)
             val y=h*(.06f+.66f*sqrt(s))
-            p.color=if(x<at) SEA else 0xff495d76.toInt()
+            p.color=if(x<at) INK else STEEL
             c.drawLine(x,h-y,x,h+y,p)
         }
-        p.color=INK
+        p.color=RED
         c.drawLine(at,3*d,at,height-3*d,p)
     }
     override fun onTouchEvent(event:MotionEvent):Boolean {

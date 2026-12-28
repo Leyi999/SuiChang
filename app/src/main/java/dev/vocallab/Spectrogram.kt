@@ -10,8 +10,9 @@ internal class Spectrogram {
     private val paint=Paint(Paint.FILTER_BITMAP_FLAG)
     private val src=Rect()
     private val dst=RectF()
-    private val palette=intArrayOf(0xff0d1625.toInt(),0xff18305a.toInt(),0xff2962ac.toInt(),
-        0xff39c2e1.toInt(),SEA,0xffffd078.toInt(),0xffff9561.toInt())
+    // Luminance increases with energy, including the strongest bins.
+    private val palette=intArrayOf(0xff121316.toInt(),0xff282b31.toInt(),0xff454a54.toInt(),
+        STEEL,0xff989fac.toInt(),SILVER,BRIGHT)
     val colors=IntArray(101) { i ->
         val f=i*.06f
         val n=f.toInt().coerceAtMost(5)

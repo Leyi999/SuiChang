@@ -28,7 +28,7 @@ internal class FrequencyPlot {
         c.drawText(value,x,y,ink)
     }
     private fun shade(c:Canvas,x:Float,y:Float,x2:Float,y2:Float) {
-        ink.color=0x1055e6c0
+        ink.color=0x0ec8cdd5
         c.drawRect(x,y,x2,y2,ink)
     }
     private fun axis(hz:Int) = if (hz==0) "0" else if (hz==500) "500" else khz(hz)+"k"
@@ -48,9 +48,9 @@ internal class FrequencyPlot {
             val pos=y(hz)
             val edge=hz==2000 || hz==4000
             val major=hz%1000==0
-            line(c,l,pos,r,pos,when {edge->0x6655e6c0;major->0x355b7998;else->0x1b5b7998})
+            line(c,l,pos,r,pos,when {edge->0x63c8cdd5;major->0x43686d76;else->0x28686d76})
             if (hz==cap || (hz%interval==0 && pos-t>=11f))
-                label(c,axis(hz),l-5,pos+3.3f,if(edge) SEA else SUBTLE,Paint.Align.RIGHT)
+                label(c,axis(hz),l-5,pos+3.3f,if(edge) INK else SUBTLE,Paint.Align.RIGHT)
         }
     }
 
@@ -71,21 +71,21 @@ internal class FrequencyPlot {
         val height=b-t
         fun x(hz:Float)=l+hz*span/cap
         fun y(db:Float)=t-db.coerceIn(-84f,0f)*height/84f
-        ink.color=0xff0e1726.toInt()
+        ink.color=PANEL
         c.drawRect(l,t,r,b,ink)
         shade(c,x(2000f),t,x(min(4000,cap).toFloat()),b)
         for (db in 0 downTo -84 step if(height<104) 42 else 21) {
             val pos=y(db.toFloat())
             label(c,db.toString(),l-5,pos+3.5f,SUBTLE,Paint.Align.RIGHT)
-            line(c,l,pos,r,pos,0xff263447.toInt())
+            line(c,l,pos,r,pos,SURFACE)
         }
         val stride=if(span*500/cap>=24) 500 else if(span*1000/cap>=24) 1000 else 2000
         for(hz in 0..cap step 500) {
             val pos=x(hz.toFloat())
             val edge=hz==2000 || hz==4000
-            line(c,pos,t,pos,b,if(edge)0x6555e6c0 else 0x8830445c.toInt())
+            line(c,pos,t,pos,b,if(edge)0x65c8cdd5 else 0x8841444b.toInt())
             if (hz==cap || hz%stride==0 && pos<r-24)
-                label(c,axis(hz),pos,b+15,if(edge) SEA else SUBTLE,when(hz){
+                label(c,axis(hz),pos,b+15,if(edge) INK else SUBTLE,when(hz){
                     0->Paint.Align.LEFT; cap->Paint.Align.RIGHT; else->Paint.Align.CENTER })
         }
         fun trace(values:FloatArray,offset:Float,color:Int,width:Float,fill:Boolean) {
@@ -99,7 +99,7 @@ internal class FrequencyPlot {
                 area.set(path)
                 area.lineTo(r,b); area.lineTo(l,b); area.close()
                 if (gradient==null || lastTop!=t || lastBottom!=b) {
-                    gradient=LinearGradient(0f,t,0f,b,0x996dd6ff.toInt(),0x0a649cff,Shader.TileMode.CLAMP)
+                    gradient=LinearGradient(0f,t,0f,b,0x99c8cdd5.toInt(),0x09686d76,Shader.TileMode.CLAMP)
                     lastTop=t; lastBottom=b
                 }
                 ink.color=INK; ink.shader=gradient
@@ -112,13 +112,12 @@ internal class FrequencyPlot {
             ink.style=Paint.Style.FILL
         }
         if (compare) {
-            if (reference!=null) trace(reference.envelope,reference.maximum,SUN,1.65f,false)
-            if (profile!=null && profile.voiced) trace(profile.envelope,profile.maximum,SEA,1.8f,false)
+            if (reference!=null) trace(reference.peaks,reference.maximum,RED,1.25f,false)
+            if (profile!=null && profile.voiced) trace(profile.peaks,profile.maximum,BRIGHT,1.35f,false)
             return
         }
         if (profile==null || frame==null) return
-        trace(profile.peaks,0f,ICE,1.2f,true)
-        if (profile.voiced) trace(profile.envelope,0f,SEA,1.75f,false)
+        trace(profile.peaks,0f,SILVER,1.35f,true)
         if (frame.hz<=0) return
         var count=0
         ink.textSize=9.5f
@@ -129,28 +128,28 @@ internal class FrequencyPlot {
             if (level < -72) continue
             val px=x(freq)
             val py=y(level)
-            val color=if(i==0) SEA else SUN
+            val color=if(i==0) ALERT else BRIGHT
             val name="H${i+1}"
             val half=ink.measureText(name)*.5f
-            val labelY=max(t+10,py-6)
+            val labelY=if (py<t+16) py+14 else py-6
             val tx=px.coerceIn(l+half,r-half)
             val box=tags[count]
             box.set(tx-half-2,labelY-10,tx+half+2,labelY+3)
-            var show=true
+            var show=labelY<=b-2
             for(j in count-1 downTo 0) {
                 if (tags[j].right<box.left-30) break
                 if (RectF.intersects(box,tags[j])) { show=false; break }
             }
             if (show) {
                 count++
-                line(c,px,py,px,b,0x46ffc889)
+                line(c,px,py,px,b,0x46c8cdd5)
                 ink.strokeWidth=2.5f
                 ink.style=Paint.Style.STROKE
-                label(c,name,tx,labelY,0xe5091220.toInt(),size=9.5f)
+                label(c,name,tx,labelY,DESK,size=9.5f)
                 ink.style=Paint.Style.FILL
                 label(c,name,tx,labelY,color,size=9.5f)
             }
-            ink.color=color
+            ink.color=if(i==0) RED else BRIGHT
             c.drawCircle(px,py,if(i==0)3.0f else if(show)2.1f else 1.3f,ink)
         }
     }

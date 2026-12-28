@@ -2,17 +2,18 @@
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:alertDialogTheme">@style/PracticeDialog</item>
-        <item name="android:colorAccent">#5BE3BC</item>
-        <item name="android:windowBackground">#0A101C</item>
+        <item name="android:colorAccent">#FF182E</item>
+        <item name="android:windowBackground">#101113</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
     <style name="PracticeDialog" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:windowBackground">@drawable/dialog_surface</item>
-        <item name="android:colorAccent">#55E6C0</item>
-        <item name="android:textColorPrimary">#F4F7FB</item>
-        <item name="android:textColorSecondary">#A6B9CB</item>
+        <item name="android:colorAccent">#C8CDD5</item>
+        <item name="android:colorControlActivated">#FF182E</item>
+        <item name="android:textColorPrimary">#E8EBF0</item>
+        <item name="android:textColorSecondary">#A4A9B2</item>
     </style>
-    <color name="icon_bg">#102333</color>
+    <color name="icon_bg">#101113</color>
 </resources>
