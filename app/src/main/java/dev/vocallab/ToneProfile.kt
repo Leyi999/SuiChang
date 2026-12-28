@@ -8,7 +8,7 @@ internal data class SpectrumOptions(
     val gain: Int = 0,
     val averageMs: Int = 200,
     val pitchBackdrop: Boolean = false,
-    val pitchScale: PitchScale = PitchScale.PRACTICE
+    val viewport: PitchViewport = PitchViewport()
 ) {
     init {
         require(ceiling in 3000..8000 && ceiling%500==0)

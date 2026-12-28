@@ -110,6 +110,22 @@ internal object PracticeVideo {
         var image: Bitmap? = null
         var mux: MediaMuxer? = null
         try {
+            val total = (mix.length() - 44) / 4
+            val frames = (total * fmt.fps + RATE - 1) / RATE
+            // Fit once before drawing. Accumulate only the limits, not a whole song's FFT history.
+            val extent = PitchExtent()
+            val scan = VideoVoice(voice,rate,fmt.fps)
+            var lastPercent = 0
+            for (i in 0L until frames) {
+                checkActive()
+                scan.read(i)?.let(extent::add)
+                val percent = (i*10/frames).toInt()
+                if (percent>lastPercent) {
+                    progress(percent)
+                    lastPercent=percent
+                }
+            }
+            val viewport=extent.forVideo(options.viewport)
             val enc = MediaCodec.createEncoderByType(AAC)
             audio = enc
             val request = MediaFormat.createAudioFormat(AAC,RATE,2).apply {
@@ -124,12 +140,9 @@ internal object PracticeVideo {
             val stream = Interleaver(writer)
             val bitmap = Bitmap.createBitmap(fmt.w,fmt.h,Bitmap.Config.ARGB_8888)
             image = bitmap
-            val chart = PracticeVideoChart(voice,rate,fmt.fps,waterfall,options)
-            val total = (mix.length() - 44) / 4
-            val frames = (total * fmt.fps + RATE - 1) / RATE
+            val chart = PracticeVideoChart(voice,rate,fmt.fps,waterfall,options.copy(viewport=viewport))
             val bytes = ByteArray(4096)
             var audioPosition = 0L
-            var lastPercent = -1
             PracticeVideoSurface().use { gl ->
                 gl.open(surface,bitmap)
                 fun feedAudio(until: Long, finish: Boolean) {
@@ -166,7 +179,7 @@ internal object PracticeVideo {
                     stream.drain(enc,1,0L)
                     chart.paint(bitmap,i)
                     gl.submit(bitmap,i*1_000_000_000L/fmt.fps)
-                    val percent = (i*99/frames).toInt()
+                    val percent = 10+(i*89/frames).toInt()
                     if (percent > lastPercent) {
                         progress(percent)
                         lastPercent = percent

@@ -86,27 +86,48 @@ class GlideTest {
         }
     }
 
-    @Test fun practiceRangeFitsC2ToD5AndRestoresAfterZoom() {
-        val home=PitchScale.PRACTICE
-        assertEquals(50f, home.rows, 0f)
-        assertEquals(55f, home.center, 0f)
-        for (note in listOf(36f,74f))
-            assertEquals(.12f, .5f-abs(note-home.center)/home.rows, .0001f)
-        for (request in listOf(25f,55f,90f)) {
-            assertEquals(home.center,PitchRange.centered(request,home.rows),0f)
-            val wide=PitchScale.WIDE
-            assertEquals(wide.center,PitchRange.centered(request,wide.rows),0f)
-            for (n in 10..65) {
-                val center=PitchRange.centered(request,n.toFloat())
-                assertTrue(center-n*.5f>=25 && center+n*.5f<=90)
-            }
+    @Test fun draggingWorksAtEveryScaleAndPinchPreservesTheTouchedPitch() {
+        for (span in listOf(10f,21.7f,32f,49.99f,50f,54.5f,65f)) {
+            val start=PitchViewport(55f,span)
+            val moved=start.transform(.16f,.38f)
+            assertEquals(start.noteAt(.16f),moved.noteAt(.38f),.0001f)
+            assertEquals(span,moved.rows,0f)
+            assertTrue(moved.center>start.center)
+            val zoom=moved.transform(.32f,.26f,1.37f)
+            assertEquals(moved.noteAt(.32f),zoom.noteAt(.26f),.0001f)
+            assertTrue(zoom.rows<=moved.rows)
         }
+        val view=PitchViewport(64f,32f)
+        assertEquals(10f,view.transform(.5f,.5f,50f).rows,0f)
+        assertEquals(65f,view.transform(.5f,.5f,.1f).rows,0f)
+        assertEquals(34f,view.transform(1f,0f).center,0f)
+        assertEquals(88f,view.transform(0f,1f).center,0f)
+    }
+
+    @Test fun centerFitsThePhraseAndVideoIncludesTheRestOfTheTake() {
+        val extent=PitchExtent()
+        assertEquals(PitchViewport(),extent.fitted())
+        var time=0L
+        fun add(note:Int) {
+            time+=25
+            extent.add(VoiceAnalysis.Frame(440*2.0.pow((note-69)/12.0),8000.0,6000.0,false,time))
+        }
+        for (note in 52..74) add(note)
+        add(36) // single isolated outlier
+        val phrase=extent.fitted()
+        assertEquals(63f,phrase.center,.001f)
+        assertEquals(29.04f,phrase.rows,.001f)
+        assertEquals(phrase,extent.forVideo(phrase))
+        add(36)
+        val full=extent.forVideo(phrase)
+        assertTrue(full.noteAt(1f)<36 && full.noteAt(0f)>74)
+        assertEquals(full,extent.forVideo(full))
     }
 
     @Test fun wideAxisContainsDetectorRangeWithMargin() {
-        assertEquals(65f,PitchScale.WIDE.rows,0f)
-        val lo=(PitchScale.WIDE.center-PitchScale.WIDE.rows/2).toInt()
-        val hi=(PitchScale.WIDE.center+PitchScale.WIDE.rows/2).toInt()
+        val wide=PitchViewport(57.5f,65f)
+        val lo=wide.noteAt(1f).toInt()
+        val hi=wide.noteAt(0f).toInt()
         val notes=(lo..hi).filter { PitchRange.label(it,6f) }.map(VoiceAnalysis::note)
         assertEquals("D1",notes.first())
         assertEquals("F6",notes.last())
@@ -118,6 +139,6 @@ class GlideTest {
             assertTrue("Crowded at $step",positions.zipWithNext().all { (a,b)->b-a>size*.85f })
         }
         for (hz in listOf(60.0,1250.0))
-            assertTrue(abs(VoiceAnalysis.midi(hz)-PitchScale.WIDE.center)<PitchScale.WIDE.rows/2-1)
+            assertTrue(abs(VoiceAnalysis.midi(hz)-wide.center)<wide.rows/2-1)
     }
 }

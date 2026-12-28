@@ -10,21 +10,40 @@ import java.nio.ByteOrder
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** The primary track always owns the pitch trace, even when it is muted in the exported mix. */
-internal class PracticeVideoChart(
-    private val voice: RandomAccessFile,
-    private val rate: Int,
-    private val fps: Int,
-    private val waterfall: Boolean,
-    private val options: SpectrumOptions
-) {
+/** Both passes consume identical PCM boundaries, including partial frames at the end. */
+internal class VideoVoice(private val voice:RandomAccessFile, private val rate:Int, private val fps:Int) {
     private val analyzer = VoiceAnalysis(rate)
-    private val trace = VocalChart(fps,waterfall,options)
     private val samples = ShortArray(rate / fps + 2)
     private val raw = ByteArray(samples.size * 2)
     private val pcm = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val count = (voice.length()-44)/2
     private var position = 0L
+
+    init { voice.seek(44) }
+
+    fun read(index:Long):VoiceAnalysis.Frame? {
+        val stop=minOf((index+1)*rate/fps,count)
+        val amount=(stop-position).toInt()
+        if (amount<=0) return null
+        voice.readFully(raw,0,2*amount)
+        pcm.position(0)
+        pcm.get(samples,0,amount)
+        position=stop
+        return analyzer.process(samples,amount)
+    }
+}
+
+/** The primary track always owns the pitch trace, even when it is muted in the exported mix. */
+internal class PracticeVideoChart(
+    voice: RandomAccessFile,
+    rate: Int,
+    fps: Int,
+    private val waterfall: Boolean,
+    private val options: SpectrumOptions
+) {
+    private val input = VideoVoice(voice,rate,fps)
+    private val trace = VocalChart(fps,waterfall,options)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var previous: VoiceAnalysis.Frame? = null
     private val duration = (voice.length()-44)*500/rate
     private val end = time(duration)
@@ -33,14 +52,7 @@ internal class PracticeVideoChart(
     private fun db(value: Double) = if (value <= -119.0) "−∞" else String.format(Locale.ROOT,"%.1f",value)
 
     fun paint(image: Bitmap, frameIndex: Long) {
-        val stop = minOf((frameIndex + 1)*rate/fps,(voice.length()-44)/2)
-        val amount = (stop-position).toInt()
-        if (amount > 0) {
-            voice.readFully(raw,0,2*amount)
-            pcm.position(0)
-            pcm.get(samples,0,amount)
-            position += amount
-            val frame = analyzer.process(samples,amount)
+        input.read(frameIndex)?.let { frame ->
             trace.add(frame)
             previous = frame
         }

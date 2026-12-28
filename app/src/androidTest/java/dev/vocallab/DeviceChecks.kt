@@ -151,8 +151,8 @@ class DeviceChecks : Instrumentation() {
                 desk.layout(0,0,w,h)
                 val image=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888)
                 try {
-                    val frames=listOf(65.406,277.18,587.33).mapIndexed { i,hz->
-                        VoiceAnalysis.Frame(hz,9000.0,6000.0,false,1000L*(i+1))
+                    val frames=listOf(65.406,277.18,587.33).flatMapIndexed { i,hz->
+                        (0L..2L).map { j -> VoiceAnalysis.Frame(hz,9000.0,6000.0,false,1000L*(i+1)+25L*j) }
                     }
                     fun sides(ms:Long):IntArray {
                         desk.display(ReviewTrack.Window(frames,6000,FloatArray(0),ms))
@@ -180,6 +180,57 @@ class DeviceChecks : Instrumentation() {
                     touch(1,125,166,60)
                     check(position>4000 && before.contentEquals(sides(position))) { "Axis shifted during scrub" }
                     report.appendLine("C2 / C♯4 / D5 and diagonal scrub: both note gutters pixel-identical")
+                    sides(2000)
+                    val initial=desk.exportOptions.viewport
+                    check(initial.rows>50 && abs(initial.center-55)<.1f)
+                    // Only the note glyph can make a large white area here. The header is excluded.
+                    var white=0
+                    for(y in (110*d).toInt()..(220*d).toInt()) for(x in (196*d).toInt()..(288*d).toInt())
+                        if (android.graphics.Color.red(image.getPixel(x,y))>225) white++
+                    check(white>70*d*d) { "Missing C♯4 label near pitch point" }
+                    val seekBefore=position
+                    touch(0,180,138,500)
+                    touch(2,183,177,550)
+                    touch(2,226,215,600)
+                    touch(1,226,215,650)
+                    val moved=desk.exportOptions.viewport
+                    check(abs(moved.center-initial.center-initial.rows*77/361)<.05 && moved.rows==initial.rows)
+                    check(position==seekBefore && !before.contentEquals(sides(2000)))
+                    check(PitchDesk(context).exportOptions.viewport==moved)
+                    report.appendLine("Label beside C♯4. Vertical drag follows 77 dp at full scale, no seek, remembered.")
+
+                    // Spread two pointers at a fixed, off-center focus. A pinch may never scrub.
+                    val props=Array(2) { id -> android.view.MotionEvent.PointerProperties().apply {
+                        this.id=id
+                        toolType=android.view.MotionEvent.TOOL_TYPE_FINGER
+                    }}
+                    fun fingers(action:Int,radius:Int,delay:Long) {
+                        val coords=Array(2) { id -> android.view.MotionEvent.PointerCoords().apply {
+                            x=180*d
+                            y=(165+if (id==0) -radius else radius)*d
+                            size=1f
+                            pressure=1f
+                        }}
+                        val event=android.view.MotionEvent.obtain(start+1200,start+delay,action,2,props,coords,
+                            0,0,1f,1f,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0)
+                        desk.onTouchEvent(event)
+                        event.recycle()
+                    }
+                    touch(0,180,121,1200)
+                    fingers(5 or (1 shl 8),44,1220)
+                    fingers(2,68,1260)
+                    fingers(2,90,1300)
+                    fingers(2,112,1340)
+                    fingers(6 or (1 shl 8),112,1380)
+                    touch(1,180,53,1400)
+                    val zoom=desk.exportOptions.viewport
+                    val focus=135f/361
+                    check(zoom.rows<moved.rows-5 && position==seekBefore)
+                    check(abs(zoom.noteAt(focus)-moved.noteAt(focus))<.05) { "Pinch lost focus" }
+                    touch(0,20,13,2000)
+                    touch(1,20,13,2040)
+                    check(desk.exportOptions.viewport==initial && position==seekBefore)
+                    report.appendLine("Off-center pinch preserves pitch. Center restores visible phrase without seeking.")
                 } finally { image.recycle() }
             }
         }
@@ -192,8 +243,8 @@ class DeviceChecks : Instrumentation() {
         val bitmap=android.graphics.Bitmap.createBitmap(1080,1390,android.graphics.Bitmap.Config.ARGB_8888)
         val canvas=android.graphics.Canvas(bitmap)
         try {
-            for (fps in listOf(30,60)) for (scale in PitchScale.entries) {
-                val chart=VocalChart(fps,true,SpectrumOptions(pitchScale=scale))
+            for (fps in listOf(30,60)) for (scale in listOf(PitchViewport(54.6f,47.8f),PitchViewport(57.5f,65f))) {
+                val chart=VocalChart(fps,true,SpectrumOptions(viewport=scale))
                 fun stroke(x:Int):List<Int> {
                     bitmap.eraseColor(DESK)
                     chart.draw(canvas,1080f,1390f,3f)

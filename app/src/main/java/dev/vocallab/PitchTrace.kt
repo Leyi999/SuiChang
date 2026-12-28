@@ -4,27 +4,61 @@ import android.graphics.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Fixed views leave room outside their edge labels. No input from the pitch detector. */
-internal enum class PitchScale(val center: Float, val rows: Float, val title: String) {
-    PRACTICE(55f, 50f, "G1–G5"),
-    WIDE(57.5f, 65f, "D1–F6")
+/** A continuous, user-controlled vertical axis, measured in semitones. */
+internal data class PitchViewport(val center: Float = 60f, val rows: Float = 32f) {
+    fun noteAt(fraction: Float) = center + (.5f-fraction)*rows
+
+    // Pin the pitch under the old finger midpoint to the new midpoint. Also handles pure pan.
+    fun transform(from: Float, to: Float, scale: Float = 1f): PitchViewport {
+        val span = (rows/scale).coerceIn(10f,65f)
+        val next = noteAt(from) - (.5f-to)*span
+        return PitchViewport(next.coerceIn(34f,88f),span)
+    }
+}
+
+/** Ignore isolated detector outliers when fitting the graph. No updates during playback. */
+internal class PitchExtent {
+    private var low = Float.POSITIVE_INFINITY
+    private var high = Float.NEGATIVE_INFINITY
+    private var prev = 0f
+    private var last = 0L
+    private var single = 0f
+    private var gap = false
+
+    fun add(frame:VoiceAnalysis.Frame) {
+        if (frame.hz<=0) {
+            gap=true
+            return
+        }
+        val note=VoiceAnalysis.midi(frame.hz).toFloat()
+        single=note
+        if (PitchRange.joins(prev,note,frame.timeMs-last,gap)) {
+            low=minOf(low,prev,note)
+            high=maxOf(high,prev,note)
+        }
+        last=frame.timeMs
+        prev=note
+        gap=false
+    }
+
+    fun fitted():PitchViewport = when {
+        low<=high -> PitchViewport((low+high)/2, ((high-low)*1.32f).coerceIn(18f,65f))
+        single>0 -> PitchViewport(single,24f)
+        else -> PitchViewport()
+    }
+
+    // A close inspection of one phrase should not crop the rest of the exported song.
+    fun forVideo(view:PitchViewport):PitchViewport {
+        if (low>high) return view
+        if (low>=view.noteAt(1f)+.5f && high<=view.noteAt(0f)-.5f) return view
+        val span=maxOf(view.rows,high-low+4f)
+        val center=view.center.coerceIn(high+1f-span/2,low-1f+span/2)
+        return PitchViewport(center,span)
+    }
 }
 
 internal object PitchRange {
     const val GUTTER = 23f
-
-    // Zooming out always returns to a known range, even after inspecting an extreme note.
-    fun centered(request: Float, rows: Float): Float {
-        val home = PitchScale.PRACTICE
-        val wide = PitchScale.WIDE
-        if (rows >= home.rows) {
-            val fraction = ((rows-home.rows)/(wide.rows-home.rows)).coerceIn(0f,1f)
-            return home.center + (wide.center-home.center)*fraction
-        }
-        val travel = (home.rows-rows)*.5f
-        return request.coerceIn(maxOf(25f+rows/2, home.center-2*travel),
-            minOf(90f-rows/2, home.center+2*travel))
-    }
 
     // Independent of the current note. A sharp must never displace a scale label.
     fun label(midi: Int, step: Float): Boolean = when (midi % 12) {

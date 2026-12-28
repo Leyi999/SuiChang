@@ -33,7 +33,7 @@ internal class VocalChart(private val fps:Int, private val waterfall:Boolean, pr
         val right = width - left
         val top = 12*d
         val bottom = height - 42*d - spectrumHeight
-        val scale = options.pitchScale
+        val scale = options.viewport
         val step = (bottom-top)/scale.rows
         val mid = (bottom+top)/2
         val center = scale.center
